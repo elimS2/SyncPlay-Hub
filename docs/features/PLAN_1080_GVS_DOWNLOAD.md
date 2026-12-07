@@ -3,13 +3,26 @@
 Status: `IMPLEMENTED`  
 Owner: Job Queue / `playlist_download_worker`  
 Repo scope: `Youtube` (this working tree, `C:\Users\eL\Dropbox\Programming\CursorProjects\Youtube`)  
-Last updated: 2026-12-07T19:07:04Z  
+Last updated: 2026-12-07T19:23:44Z  
 Prompt: library card **#6 Create Plan**, id 6, revision 4, content hash `e827431e9d77ba44364e435e53a1e4852e06a3060bc34ec3c50efb7da8008c62`  
 Active skin: **Skin A — Prove one provider, then bind it** (default)
 
 This file is the living plan. Progress is [`PLAN_1080_GVS_DOWNLOAD_PROGRESS.md`](PLAN_1080_GVS_DOWNLOAD_PROGRESS.md). The visual companion is the canvas [`plan-1080-gvs-download.canvas.tsx`](file:///C:/Users/eL/.cursor/projects/c-Users-eL-Dropbox-Programming-CursorProjects-Youtube/canvases/plan-1080-gvs-download.canvas.tsx). A new Cursor dialog must be able to implement from these three files plus the code paths named below. It must not depend on the chat that wrote this plan.
 
-Prompt **#5 Review plan** finished at 2026-12-07T16:42:58Z with `APPROVE WITH DEFERRED` (CRITICAL 0, HIGH 0). Phases 0–5 are done in this working tree. The 1080 gate passed at 2026-12-07T17:26:09Z. Live job `#69165` accepted height 1080 on the plain step at 2026-12-07T18:32:03Z. Cookie and plugin steps are coded and covered by the policy check. They have not run on a live blocked video.
+Prompt **#5 Review plan** finished at 2026-12-07T16:42:58Z with `APPROVE WITH DEFERRED` (CRITICAL 0, HIGH 0). Phases 0–5 are done in this working tree. The 1080 gate passed at 2026-12-07T17:26:09Z. Live job `#69165` accepted height 1080 on the plain step at 2026-12-07T18:32:03Z. The nine August jobs `#69166`–`#69174` each logged `final_height=1080 outcome=accept`. Cookie and plugin steps are coded and covered by the policy check. They have not run on a live blocked video.
+
+## Current route
+
+This section is the rule as of 2026-12-07T19:23:44Z. Sentences in sections 5, 6, 8, and 9 that still describe one process, no cookies, a `legacy_ladder` rollback, a fast fail when bgutil is down, or `safe_quality_upgrade` left on the six-client ladder are history. Do not put those behaviors back.
+
+- `download_policy_name` always returns `gvs_bounded`. A config value `legacy_ladder` is ignored. There is no rollback switch.
+- One video runs at most three yt-dlp processes, in order, and stops at the first file whose probed height is at least 1080: `plain` (no cookie, no plugin dir), `cookie` (one healthy cookie), `hardened` (that cookie plus the local plugin dir).
+- No `--user-agent`, no `player_client=`, no static `po_token=`.
+- A closed bgutil port does not skip the download. `blocks_when_po_provider_down()` returns false.
+- A fresh file under 1080 is parked and is not archived. `archive_skip` may still unpark when the id is already in `archive.txt`.
+- `safe_quality_upgrade` uses this same `_download_single_video` route. `_finalize_safe_quality_upgrade` still runs only after a file is accepted. The six-client body is gone.
+- `extract_audio` uses `assemble_bounded_argv` with `bestaudio` and does not enter the height park.
+- `PLAYLIST_DOWNLOAD` and `PLAYLIST_SYNC` stay on `download_playlist.py`.
 
 ## 0. Local memory graph (this repo has no Jira and no tenant database)
 
@@ -196,10 +209,11 @@ If, and only if, that single process probes >= 1080, the policy object may name 
 
 ### Switch and rollback
 
+Superseded 2026-12-07T19:23:44Z by **Current route**. The bullets below are the Phase 2 design. They are not instructions.
+
 - Switch: replace the policy object's provider and client with another candidate that already passed the gate. Re-run Phase 3 on one video. Do not edit archive rules to switch.
-- Kill switch for one release: `YTDLP_DOWNLOAD_POLICY=gvs_bounded` (default after Phase 2 lands) or `YTDLP_DOWNLOAD_POLICY=legacy_ladder`. `legacy_ladder` calls today's `default_403_attempt_plan` path. Removal of `legacy_ladder` is Phase 5, after Phase 3 has passed and at least one later News day has used `gvs_bounded`. Until Phase 5, the flag is the rollback. It is not a second steady-state design.
-- This is a code switch. An env value alone does not create the policy object. Shipping Phase 2 without the flag defaulting to `gvs_bounded` would leave `#69117`'s behavior in place. The flag default changes in the same commit as the policy object.
-- Provider rollback: stop the local bgutil process and fail the job with `po_provider_unavailable`. Do not silently re-enable the six-step cascade except through the explicit `legacy_ladder` flag.
+- Historical kill switch: `YTDLP_DOWNLOAD_POLICY=gvs_bounded` or `legacy_ladder`. Phase 5 removed that switch. `download_policy_name` ignores `legacy_ladder`.
+- Historical provider rollback: stop bgutil and fail with `po_provider_unavailable`. The winning route does not do that. A closed port 4416 still runs the plain command.
 
 ## 6. Recommended architecture
 
@@ -211,11 +225,11 @@ One download policy for `library_ingest`, implemented as a small module `utils/y
 
 | Class | How we know | Next action |
 |-------|-------------|-------------|
-| `po_provider_unavailable` | Health check fails before yt-dlp (bgutil ping fail, or wpc not selected / Chrome missing) | Fail the video immediately. Zero yt-dlp processes. Do not touch cookies. Do not unpark. Do not archive |
-| `po_token_failed` | Provider was up, but mint returned `Could not find WebPoClient` or `/get_pot` error | One diagnostic is enough. Stop the video. Do not start the itag loop. Do not record a cookie failure |
-| `media_403` | Token or client worked far enough to request media bytes, then HTTP 403 | At most one fallback process, and only if the policy named a fallback that the gate also proved |
-| `below_target` | `probe_height` < 1080 | Park the file. Do **not** call `record_id_in_archive`. Do **not** `finish_success`. Job outcome is failure, and the log line includes the parked path and the probed height |
-| `bot_check` | Existing "sign in to confirm you're not a bot" markers | One fallback only if the policy has one. Not a cookie failure when cookies were not used |
+| `po_provider_unavailable` | Health check fails before yt-dlp (bgutil ping fail, or wpc not selected / Chrome missing) | Superseded. A closed port does not skip yt-dlp. See Current route. Do not record a cookie failure |
+| `po_token_failed` | Mint returned `Could not find WebPoClient` or `/get_pot` error | Escalate to the next automatic step. Do not start an itag loop. Do not record a cookie failure |
+| `media_403` | HTTP 403 on media bytes | Escalate to the next automatic step (cookie, then plugin). Do not record a cookie failure |
+| `below_target` | `probe_height` < 1080 | Park the file and escalate while a step remains. Do **not** call `record_id_in_archive`. Do **not** `finish_success`. If no step remains, the job fails. The log line includes the parked path and the probed height |
+| `bot_check` | Existing "sign in to confirm you're not a bot" markers | Escalate to the next automatic step. Not a cookie failure when cookies were not used |
 | `permanent` | private / unavailable / copyright, via `is_permanent_download_error` | Stop. Leave parked files in place |
 | `downloaded` | New playable non-parked file, height >= 1080 | `finish_success`: archive append, then `delete_parked_if_keepable_exists` |
 
@@ -227,20 +241,17 @@ Why the default outcome matters: `should_keep_trying_for_target_height` returns 
 
 ### Process budget
 
-For one video in `library_ingest`:
+Superseded in part 2026-12-07T19:23:44Z by **Current route**. The budget is three automatic steps, not one process and not a zero fallback. What stays:
 
-1. Health check (no yt-dlp).
-2. One yt-dlp process. One `-f` chain. No `try_height_locked_formats` loop. No `format_unavailable_fallback_selectors` loop. The chain is the channel-sync selector already passed by `channel_sync_service.py`: `bestvideo[ext=mp4][vcodec*=avc1][height>=2160]+bestaudio[ext=m4a]/bestvideo[ext=mp4][vcodec*=avc1][height>=1440]+bestaudio[ext=m4a]/bestvideo[ext=mp4][vcodec*=avc1][height>=1080]+bestaudio[ext=m4a]/137+140/bestvideo[height>=1080]+bestaudio`. It has no bare `best` and no `22`. If `format_selector` is missing, empty, or exactly `best` (the worker default in `execute_job`, and the Jobs form default), replace it with that chain. Do not call `max_quality_format_selector` on this path. That helper ends in `/best`, and `controllers/api/metadata_api.py` plus safe quality upgrade already use it. Do not edit the helper. Do not append the `height<=1080` tail from `height_locked_format_selectors`. That tail can select a short progressive file inside the one allowed process.
-3. A second yt-dlp process is allowed only for `media_403` or `bot_check`, and only when Phase 1 recorded that second route. Until then the fallback count is 0. `below_target` is not a fallback trigger. It is the terminal failure in the table above.
-4. Stop.
+One `-f` chain. No `try_height_locked_formats` loop. No `format_unavailable_fallback_selectors` loop. The chain is the channel-sync selector already passed by `channel_sync_service.py`: `bestvideo[ext=mp4][vcodec*=avc1][height>=2160]+bestaudio[ext=m4a]/bestvideo[ext=mp4][vcodec*=avc1][height>=1440]+bestaudio[ext=m4a]/bestvideo[ext=mp4][vcodec*=avc1][height>=1080]+bestaudio[ext=m4a]/137+140/bestvideo[height>=1080]+bestaudio`. It has no bare `best` and no `22`. If `format_selector` is missing, empty, or exactly `best` (the worker default in `execute_job`, and the Jobs form default), replace it with that chain. Do not call `max_quality_format_selector` on this path. That helper ends in `/best`, and `controllers/api/metadata_api.py` plus safe quality upgrade already use it. Do not edit the helper. Do not append the `height<=1080` tail from `height_locked_format_selectors`.
 
-`extract_audio` stays one process and does not enter the height chase.
+`extract_audio` uses the same argv helper and does not enter the height chase.
 
-`safe_quality_upgrade` keeps its current staging path. Do not route it through the new fail-closed below-target rule unless a later plan says so. This plan does not.
+`safe_quality_upgrade` uses the same route. The sentence that left it on the six-client ladder is superseded. Staging finalize still runs only after accept.
 
 ### Request identity
 
-On `gvs_bounded`: do not pass `--user-agent`. Do not pass a custom Referer. Do not pass `po_token=` from `YOUTUBE_PO_TOKEN`. Let the winning provider supply the GVS token. Do not pass `--cookies` unless job data already contains an explicit login flag. No such flag exists today (`age_restricted`, `needs_login`, and members are not job fields). Do not invent one in this plan. `#69117` and channel-sync jobs therefore run with no cookie. Do not keep `get_cookie_file(prefer_healthy=True)` on this policy in order to satisfy a condition that cannot be true.
+On `gvs_bounded`: do not pass `--user-agent`. Do not pass a custom Referer. Do not pass `po_token=` from `YOUTUBE_PO_TOKEN`. Do not force `player_client=`. The first step still has no cookie. Superseded 2026-12-07T17:52:31Z, restated in **Current route**: if that step is blocked or the file is under 1080, the next step passes one healthy cookie, and the third step adds the plugin dir. Do not invent a login flag. Do not record a cookie failure for 403, SABR, or a PO-token miss.
 
 ### Where things live
 
@@ -357,7 +368,7 @@ Touched paths:
 - `scripts/check_ytdlp_wpc_headless.py` if the prefix assertion changes
 - New `scripts/check_ytdlp_download_policy.py`
 
-Steps:
+Steps. Historical draft from 2026-12-07T17:44:58Z. **Current route** supersedes steps 1, 2, 7, and 9, the "at most two commands" test, the "zero commands when the provider is down" test, the "legacy_ladder still returns six steps" test, and the rollback line below. Do not follow those as the live rule.
 
 1. Policy default `YTDLP_DOWNLOAD_POLICY=gvs_bounded` describes the Phase 1 winner. `legacy_ladder` keeps today's function for rollback until Phase 5.
 2. Health check short-circuits to `po_provider_unavailable` with zero yt-dlp calls.
@@ -385,7 +396,7 @@ Rollback: set `YTDLP_DOWNLOAD_POLICY=legacy_ladder` and restart Flask from the h
 
 Kind: code. Deploy = Flask Restart, and that restart belongs at the start of Phase 3, not in the middle of editing.
 
-Phase 2 result, 2026-12-07T17:44:58Z.
+Phase 2 result, 2026-12-07T17:44:58Z. Snapshot only. The one-process, no-cookie, and six-client rollback sentences in this list were superseded by the 17:52:31Z escalation and by **Current route**.
 
 - `utils/ytdlp_download_policy.py` is the one-process route. Default `YTDLP_DOWNLOAD_POLICY` is `gvs_bounded`. `legacy_ladder` still returns the six client steps. `YTDLP_RETRY_LADDER` does not reopen the itag loop on `gvs_bounded`.
 - The pre-gate sentence "fail with zero yt-dlp calls when bgutil is down" is superseded. The winning command did not mint a PO token. A closed port 4416 still builds the one command. `blocks_when_po_provider_down()` returns false on purpose.
@@ -402,7 +413,7 @@ Automatic escalation, 2026-12-07T17:52:31Z. The operator rejected a design that 
 2. `cookie` — same command plus one healthy cookie, only if step 1 hit a bot-check, 403, SABR, a PO-token failure, or a file under 1080.
 3. `hardened` — same cookie plus the local plugin dir, so a PO provider can mint. Still no forced `mweb`, no user-agent, no static token, and no per-itag loop.
 
-A private or removed video does not escalate. There is no `YTDLP_DOWNLOAD_POLICY` change for the operator to make when YouTube gets stricter. `legacy_ladder` remains the rollback. If no cookie file exists, step 2 is skipped and the hardened step runs without a cookie.
+A private or removed video does not escalate. There is no mode switch for the operator when YouTube gets stricter. Superseded 2026-12-07T19:23:44Z: `legacy_ladder` is not a rollback. `download_policy_name` ignores it. If no cookie file exists, step 2 is skipped and the hardened step runs without a cookie.
 
 ### Phase 3 — One live video through the worker
 
@@ -452,7 +463,7 @@ Kind: code deletion.
 ## 8. Data, migrations, compatibility
 
 - No database migration. No new table. No feature flag in SQLite.
-- The only switch is `YTDLP_DOWNLOAD_POLICY`, read from the same config object the worker already uses (`YTDLP_RETRY_LADDER`, `YTDLP_MAX_ATTEMPTS`). After Phase 2, `YTDLP_RETRY_LADDER` must not turn the itag loop back on under `gvs_bounded`. The policy flag wins. Document that in the module docstring so the next reader does not "fix" a short download by setting `YTDLP_MAX_ATTEMPTS` higher.
+- Superseded 2026-12-07T19:23:44Z: `YTDLP_DOWNLOAD_POLICY` is not a switch. `download_policy_name` ignores it and always returns `gvs_bounded`. `YTDLP_RETRY_LADDER` and `YTDLP_MAX_ATTEMPTS` must not turn the itag loop back on. The module docstring says so.
 - Parked files from `#69117` are user data. Phase 0 and Phase 1 do not delete them. Phase 3 may delete them only through the existing `delete_parked_if_keepable_exists` after a real 1080 file is in place.
 - Archive compatibility: a missing line means the next sync may download again. A duplicate line is harmless. A line written for a 360p file is harmful. Phase 2's job is to stop writing that line.
 - Cookie files on disk are not rewritten.
@@ -463,21 +474,20 @@ Kind: code deletion.
 Local, before any live job:
 
 - The three Python check scripts in Phase 2 exit 0.
-- A dry build of the policy with provider health forced down returns no argv.
+- Superseded: a dry build with the PO provider down used to return no argv. Current route: a closed port still builds the plain command.
 - A dry build with a fake 360p probe does not include an archive write.
 
 One live proof (Phase 3), definition of done for this plan's implementation:
 
 - `S9NX1iS0Bm0` library file probes at height >= 1080.
 - One archive line, readable Ukrainian filename, playlist page shows it, file plays.
-- Job log shows 1 or 2 yt-dlp invocations, not a page of `403 fallback #`.
-- Provider-down negative check fails fast.
-- `safe_quality_upgrade` tests or a code read show that path was not switched to the new below-target failure rule.
+- A plain success is one yt-dlp process. The cap is three automatic steps, not a page of `403 fallback #`.
+- Superseded: the provider-down negative check does not fail fast. The plain command still runs.
+- Superseded: `safe_quality_upgrade` now uses the same bounded route. The check that it stayed on the six-client ladder is no longer the rule.
 - Progress file has a DateTime line for each phase gate.
 
 Not done:
 
-- August batch recovered (Phase 4 jobs `#69166`–`#69174` were queued; not every job was confirmed finished in the 19:07Z review fix).
 - A live YouTube refusal that actually runs the cookie step and then the plugin step. The policy check covers that classification. No live blocked video has been seen.
 - Jobs UI "Worker: Not assigned" label. That remains a non-goal.
 
@@ -528,6 +538,7 @@ Deferred, not open:
 - 2026-12-07T18:34:44Z — **Live check.** Job `#69165` (`n5GFBIsaGOQ`, `Lawyers/Channel-OlegAdvokat`) started at 2026-12-07T18:31:43Z, after the operator started the server. Log: `policy=gvs_bounded`, `step=plain`, `cookie=none`, one attempt of three, selected `137+140-4`, `final_height=1080 outcome=accept`. Finished at 2026-12-07T18:32:03Z. Cookie and plugin steps did not run. No terminal commands in this check.
 - 2026-12-07T18:41:59Z — **Phase 4, 5, and the temp file.** No filenames under Playlists contained the nine August ids, while each `archive.txt` still listed them. Queued `#69166`–`#69174` on the running server (already on the three-step path). Deleted the temp proof `D:\music\Youtube\Playlists\_gate_1080\S9NX1iS0Bm0\...[S9NX1iS0Bm0].mp4` (183,355,177 bytes). `legacy_ladder` is no longer a runtime choice: `download_policy_name` ignores it and `_download_single_video` no longer calls `default_403_attempt_plan`. The running process does not have that deletion until the operator restarts it. No terminal commands.
 - 2026-12-07T19:07:04Z — **Review-implementation fixes.** Status is `IMPLEMENTED`. Gate evidence names the 17:26:09Z pass and live job `#69165`. The unreachable six-client body is deleted from `_download_single_video`. `default_403_attempt_plan` stays for its unit check. Cookie and plugin steps stay unobserved on a live refusal. Restart was not run from here.
+- 2026-12-07T19:23:44Z — **Current route.** Sections 5, 6, 8, and 9 no longer instruct a reader to restore one process, a cookie ban, `legacy_ladder`, a fast fail when bgutil is down, or the six-client path for `safe_quality_upgrade`. Phase 4 is done: `#69166`–`#69174` each logged `final_height=1080 outcome=accept`.
 
 ## Review history
 
@@ -546,11 +557,11 @@ Deferred, not open:
 
 ## 12. Handoff notes for a new Cursor dialog
 
-Status is `IMPLEMENTED` as of 2026-12-07T19:07:04Z. Phases 0–5 are closed in this working tree. Do not start Phase 0 again. Do not put the six-client ladder back into `_download_single_video`.
+Status is `IMPLEMENTED` as of 2026-12-07T19:23:44Z. Read **Current route** first. Phases 0–5 are closed. Do not start Phase 0 again. Do not put the six-client ladder, the cookie ban, or the bgutil fail-fast back.
 
 Active skin: **Skin A**. The worker route is plain, then cookie, then the PO plugin, at most three processes. A fresh file under 1080 is parked and is not archived.
 
-Still open: jobs `#69166`–`#69174` were queued and were not all confirmed finished here. Cookie and plugin steps have not been seen on a live blocked video. The Jobs UI "Worker: Not assigned" label stays a non-goal.
+Phase 4 is done. `#69166`–`#69174` each logged `final_height=1080 outcome=accept`. Still open: cookie and plugin steps have not been seen on a live blocked video. The Jobs UI "Worker: Not assigned" label stays a non-goal.
 
 Do not touch: the default return of `ytdlp_cli_js_prefix()` (metadata and `scripts/extract_channel_metadata.py` keep it), cookie files, archive files other than one documented line, Slices A–C tests. `default_403_attempt_plan` stays for `scripts/check_ytdlp_format_retry.py`.
 
