@@ -4,10 +4,10 @@ Companion of [`PLAN_1080_GVS_DOWNLOAD.md`](PLAN_1080_GVS_DOWNLOAD.md).
 Canvas: [`plan-1080-gvs-download.canvas.tsx`](file:///C:/Users/eL/.cursor/projects/c-Users-eL-Dropbox-Programming-CursorProjects-Youtube/canvases/plan-1080-gvs-download.canvas.tsx).  
 Predecessor: [`DOWNLOAD_LADDER_INTEGRITY_PLAN.md`](DOWNLOAD_LADDER_INTEGRITY_PLAN.md).
 
-Status: `REVIEWED / READY FOR LOCAL WORK`  
+Status: `IMPLEMENTED`  
 Active skin: Skin A — Prove one provider, then bind it  
-Last updated: 2026-12-07T17:52:31Z  
-Implementation: Phase 2 now escalates by itself: plain, then one cookie, then the PO plugin. Still at most three yt-dlp processes, and a short file is not success. Flask has not been restarted. Phase 3 has not started.
+Last updated: 2026-12-07T19:07:04Z  
+Implementation: phases 0–5 are closed for this plan. Nine August videos are queued as `#69166`–`#69174`. The temp 1080 proof file is deleted. `legacy_ladder` is ignored. The unreachable six-client body is deleted from `_download_single_video`. The process that is already running keeps the code it loaded at its last Restart.
 
 This repo has no Jira project and no tenant KB database. Do not expect a ticket key or a `kb_repo_memory_catalog` row. Keep this file, the plan, and the canvas in sync. Append to the log. Do not rewrite old lines.
 
@@ -18,15 +18,15 @@ This repo has no Jira project and no tenant KB database. Do not expect a ticket 
 | 0 Stop job `#69117` | DONE 2026-12-07T17:07:16Z | Already COMPLETED at 16:13:05Z as 360p last resort. No cancel. 360p file and archive line kept |
 | 1 CLI 1080 gate | PASS 2026-12-07T17:26:09Z | yt-dlp 2026.12.6. Temp `137+140-4` height 1080. mweb still 360p only |
 | 2 Bind winner into worker | CODE DONE 2026-12-07T17:52:31Z | Auto steps: plain, cookie, PO plugin. Max 3. Short file is not accepted |
-| 3 One live video `S9NX1iS0Bm0` | NOT STARTED | After Flask Restart |
-| 4 Historical recovery | NOT STARTED | Separate yes after Phase 3 |
-| 5 Remove `legacy_ladder` | NOT STARTED | After a later News cycle |
+| 3 Live check on a new video | DONE 2026-12-07T18:34:44Z | `#69165` `n5GFBIsaGOQ` plain step, 1080, no cookie. `S9NX1iS0Bm0` was already 1080 and was not re-downloaded |
+| 4 Historical recovery | QUEUED 2026-12-07T18:41:59Z | `#69166` PaWnhOl4Uag, `#69167` p2J13lyaPbc, `#69168` iHt8pZTR6_c, `#69169` pV2NoUXurcc, `#69170` rdt8L-cddfo, `#69171` lnt-tEzAbrU, `#69172` hgqeEP_STOY, `#69173` efYNcg-j5w4, `#69174` U9IpV447q9U |
+| 5 Remove `legacy_ladder` | CODE DONE 2026-12-07T19:07:04Z | Flag is ignored. Unreachable ladder body deleted. `default_403_attempt_plan` stays for `scripts/check_ytdlp_format_retry.py` |
 
 ## Gate evidence
 
-No gate has been run.
+Phase 1 passed at 2026-12-07T17:26:09Z. yt-dlp 2026.12.6, default client, format `137+140-4`, probed height 1080. The temp proof file was deleted at 2026-12-07T18:41:59Z. The library copy of `S9NX1iS0Bm0` stayed at 1080. Live job `#69165` (`n5GFBIsaGOQ`) accepted height 1080 on `step=plain` at 2026-12-07T18:32:03Z.
 
-Observed while writing the plan, not a Phase 1 result:
+Observed while writing the plan, before that gate:
 
 - 2026-12-07T16:02:48Z — TCP `127.0.0.1:4416` closed.
 - Job `#69117` second start 2026-12-07T15:32:56.448014Z was still in `wpc-headless` mint timeouts at 2026-12-07T15:53:12Z.
@@ -45,3 +45,6 @@ Observed while writing the plan, not a Phase 1 result:
 - 2026-12-07T17:26:09Z — Commit `e6efea9` pushed to `origin/main`. It records the yt-dlp floor, the gate script, and this plan. Worker code is not in that commit.
 - 2026-12-07T17:44:58Z — Phase 2. Operator yes via prompt #2. Added `utils/ytdlp_download_policy.py` and `scripts/check_ytdlp_download_policy.py`. `playlist_download_worker._download_single_video` uses `gvs_bounded` for normal video downloads. `extract_audio` and `safe_quality_upgrade` stay on the ladder. bgutil PID tree stopped; port 4416 closed. Checks passed: download policy, format retry, wpc-headless. Flask not restarted. Phase 3 not started.
 - 2026-12-07T17:52:31Z — Operator: do not make cookies a manual mode. `gvs_bounded` steps are now plain, then cookie, then plugin dir, only when the previous step is blocked or under 1080. Private videos do not escalate. Checks passed again. Flask still not restarted.
+- 2026-12-07T18:34:44Z — Live check, no terminal. Job `#69165` started 2026-12-07T18:31:43Z and completed 2026-12-07T18:32:03Z. `step=plain`, `cookie=none`, `attempt=1/3`, selected `137+140-4`, `final_height=1080 outcome=accept`. Video `n5GFBIsaGOQ` in `Lawyers/Channel-OlegAdvokat`. Cookie step was ready (`cookies15.txt`) and was not used. Plan updated locally. Not committed: terminal use is forbidden.
+- 2026-12-07T18:41:59Z — Closed the three leftovers. Deleted the temp 1080 proof file. Queued the nine August ids as jobs `#69166`–`#69174`. Removed `legacy_ladder` as a selectable mode. Not committed. Server was not restarted from here.
+- 2026-12-07T19:07:04Z — Prompt #18 findings. Status set to `IMPLEMENTED`. Gate evidence now records the 17:26:09Z pass. Deleted the unreachable six-client loop, `build_cmd`, and the fresh-chase last-resort unpark. `default_403_attempt_plan` remains for the format-retry check. Cookie and plugin steps are still unobserved on a live YouTube refusal. No server restart.

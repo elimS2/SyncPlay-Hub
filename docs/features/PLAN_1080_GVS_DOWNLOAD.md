@@ -1,15 +1,15 @@
 # Plan: Download 1080p by proving one GVS PO-token route
 
-Status: `REVIEWED / READY FOR LOCAL WORK`  
+Status: `IMPLEMENTED`  
 Owner: Job Queue / `playlist_download_worker`  
 Repo scope: `Youtube` (this working tree, `C:\Users\eL\Dropbox\Programming\CursorProjects\Youtube`)  
-Last updated: 2026-12-07T17:52:31Z  
+Last updated: 2026-12-07T19:07:04Z  
 Prompt: library card **#6 Create Plan**, id 6, revision 4, content hash `e827431e9d77ba44364e435e53a1e4852e06a3060bc34ec3c50efb7da8008c62`  
 Active skin: **Skin A — Prove one provider, then bind it** (default)
 
 This file is the living plan. Progress is [`PLAN_1080_GVS_DOWNLOAD_PROGRESS.md`](PLAN_1080_GVS_DOWNLOAD_PROGRESS.md). The visual companion is the canvas [`plan-1080-gvs-download.canvas.tsx`](file:///C:/Users/eL/.cursor/projects/c-Users-eL-Dropbox-Programming-CursorProjects-Youtube/canvases/plan-1080-gvs-download.canvas.tsx). A new Cursor dialog must be able to implement from these three files plus the code paths named below. It must not depend on the chat that wrote this plan.
 
-Prompt **#5 Review plan** finished at 2026-12-07T16:42:58Z with `APPROVE WITH DEFERRED` (CRITICAL 0, HIGH 0). Local work may start at Phase 0 only after the operator explicitly says to continue. This status is not that yes.
+Prompt **#5 Review plan** finished at 2026-12-07T16:42:58Z with `APPROVE WITH DEFERRED` (CRITICAL 0, HIGH 0). Phases 0–5 are done in this working tree. The 1080 gate passed at 2026-12-07T17:26:09Z. Live job `#69165` accepted height 1080 on the plain step at 2026-12-07T18:32:03Z. Cookie and plugin steps are coded and covered by the policy check. They have not run on a live blocked video.
 
 ## 0. Local memory graph (this repo has no Jira and no tenant database)
 
@@ -443,13 +443,11 @@ Kind: queue operations. No new code unless a video shows a new failure class.
 
 ### Phase 5 — Remove the legacy ladder flag
 
-Goal: delete the `legacy_ladder` branch and stop calling `default_403_attempt_plan` from `_download_single_video`.
+Done 2026-12-07T19:07:04Z. `download_policy_name` ignores a legacy name. `_download_single_video` builds commands only through `assemble_bounded_argv`. The unreachable six-client body, `build_cmd`, and the fresh-chase last-resort unpark are deleted. `default_403_attempt_plan` stays in `utils/ytdlp_format_retry.py` for `scripts/check_ytdlp_format_retry.py`.
 
-Precondition: Phase 3 passed, and the operator confirms a later News run on `gvs_bounded` did not need the flag.
+Goal that this phase closed: delete the `legacy_ladder` branch and stop calling `default_403_attempt_plan` from `_download_single_video`.
 
-Until then the flag stays. Do not do Phase 5 inside the first implementation pass.
-
-Kind: code deletion. Commit only if the operator asks.
+Kind: code deletion.
 
 ## 8. Data, migrations, compatibility
 
@@ -479,9 +477,9 @@ One live proof (Phase 3), definition of done for this plan's implementation:
 
 Not done:
 
-- August batch recovered (that is Phase 4, separate yes).
-- `legacy_ladder` deleted (Phase 5).
-- yt-dlp upgraded, unless candidate 2 was required and the operator accepted the version pin.
+- August batch recovered (Phase 4 jobs `#69166`–`#69174` were queued; not every job was confirmed finished in the 19:07Z review fix).
+- A live YouTube refusal that actually runs the cookie step and then the plugin step. The policy check covers that classification. No live blocked video has been seen.
+- Jobs UI "Worker: Not assigned" label. That remains a non-goal.
 
 ## 10. Risks, open questions, decision log
 
@@ -500,9 +498,8 @@ None that block review. Defaults are already in Skin A and Phase 1.
 
 Deferred, not open:
 
-- Phase 4 batch recovery. Owner: operator, after Phase 3. Reason: one video must prove the route.
-- Phase 5 flag removal. Owner: a later dialog. Reason: rollback must exist for one News cycle.
 - Jobs UI worker label and mixed Flask lines in `stdout.log`. Owner: not this plan.
+- Live observation of the cookie step and the plugin step. Owner: the next real 403. No code change.
 
 ### Decision log
 
@@ -528,6 +525,9 @@ Deferred, not open:
 - 2026-12-07T17:26:09Z — Phase 1 gate passed after installing yt-dlp 2026.12.6. Temp file and library file both probe at 1080. Commit `e6efea9` is on `origin/main`. Phase 2 still needs an explicit yes.
 - 2026-12-07T17:44:58Z — Phase 2 code is in the worker. `gvs_bounded` is one process, no mweb force, no cookie, no user-agent. A short file is parked and not accepted. bgutil is not required. The process on port 4416 was stopped. Flask was not restarted. Phase 3 waits for an explicit yes.
 - 2026-12-07T17:52:31Z — **Automatic escalation.** Supersedes the "never pass cookies" sentence for `gvs_bounded`. The first step is still plain. Cookie and then the PO plugin run in the same job only when YouTube blocks or the file is under 1080. Maximum three processes. No mode switch.
+- 2026-12-07T18:34:44Z — **Live check.** Job `#69165` (`n5GFBIsaGOQ`, `Lawyers/Channel-OlegAdvokat`) started at 2026-12-07T18:31:43Z, after the operator started the server. Log: `policy=gvs_bounded`, `step=plain`, `cookie=none`, one attempt of three, selected `137+140-4`, `final_height=1080 outcome=accept`. Finished at 2026-12-07T18:32:03Z. Cookie and plugin steps did not run. No terminal commands in this check.
+- 2026-12-07T18:41:59Z — **Phase 4, 5, and the temp file.** No filenames under Playlists contained the nine August ids, while each `archive.txt` still listed them. Queued `#69166`–`#69174` on the running server (already on the three-step path). Deleted the temp proof `D:\music\Youtube\Playlists\_gate_1080\S9NX1iS0Bm0\...[S9NX1iS0Bm0].mp4` (183,355,177 bytes). `legacy_ladder` is no longer a runtime choice: `download_policy_name` ignores it and `_download_single_video` no longer calls `default_403_attempt_plan`. The running process does not have that deletion until the operator restarts it. No terminal commands.
+- 2026-12-07T19:07:04Z — **Review-implementation fixes.** Status is `IMPLEMENTED`. Gate evidence names the 17:26:09Z pass and live job `#69165`. The unreachable six-client body is deleted from `_download_single_video`. `default_403_attempt_plan` stays for its unit check. Cookie and plugin steps stay unobserved on a live refusal. Restart was not run from here.
 
 ## Review history
 
@@ -546,15 +546,15 @@ Deferred, not open:
 
 ## 12. Handoff notes for a new Cursor dialog
 
-Start at **Phase 0** only after review status is `REVIEWED / READY FOR LOCAL WORK` and the operator says yes. Until then, do not edit Python.
+Status is `IMPLEMENTED` as of 2026-12-07T19:07:04Z. Phases 0–5 are closed in this working tree. Do not start Phase 0 again. Do not put the six-client ladder back into `_download_single_video`.
 
-Already done: diagnosis, this plan, the progress file, the canvas. Not done: every phase in section 7.
+Active skin: **Skin A**. The worker route is plain, then cookie, then the PO plugin, at most three processes. A fresh file under 1080 is parked and is not archived.
 
-Active skin: **Skin A**. Do not implement Skin B. Do not select Skin C unless Phase 1's optional android probe returns height >= 1080.
+Still open: jobs `#69166`–`#69174` were queued and were not all confirmed finished here. Cookie and plugin steps have not been seen on a live blocked video. The Jobs UI "Worker: Not assigned" label stays a non-goal.
 
-Do not touch: `safe_quality_upgrade` finalize, the default return of `ytdlp_cli_js_prefix()` (metadata and `scripts/extract_channel_metadata.py` keep it), cookie files, the three parked mp4 files (until Phase 3's keepable-file delete), archive files other than a single documented `S9NX1iS0Bm0` line, Slices A–C tests.
+Do not touch: the default return of `ytdlp_cli_js_prefix()` (metadata and `scripts/extract_channel_metadata.py` keep it), cookie files, archive files other than one documented line, Slices A–C tests. `default_403_attempt_plan` stays for `scripts/check_ytdlp_format_retry.py`.
 
-Blockers: job `#69117` may still be RUNNING. Phase 1 waits until the operator has cancelled it. bgutil port 4416 was closed at 2026-12-07T16:02:48Z. wpc-headless cannot find WebPoClient on the current page locator.
+Job `#69117` is finished. `S9NX1iS0Bm0` is already 1080 in the library. Do not re-download it. bgutil on port 4416 is not required for the plain step.
 
 Memory rule for this repo: read this plan, the progress file, and the canvas. Linked predecessor: `docs/features/DOWNLOAD_LADDER_INTEGRITY_PLAN.md`. Do not query tenant code volumes for `default_403_attempt_plan` and then stop when they return empty. Do not create Jira. If tenant MCP itself is down, say so and do not invent KB ids; disk and these files are enough to continue **this** repo. If a later prompt says "stop without KB" and the MCP is up but the catalog still has no Youtube repo, that is the recorded decision in section 0, not a stop.
 

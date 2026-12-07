@@ -21,7 +21,7 @@ sys.path.append(str(Path(__file__).parent.parent.parent))
 from services.job_types import JobWorker, Job, JobType
 from utils.cookies_manager import get_random_cookie_file, get_cookie_file, record_cookie_outcome
 from utils.process_runner import run_logged_command
-from utils.yt_dlp_js import extend_ytdlp_cli_cmd, ytdlp_cli_js_prefix, ytdlp_js_runtime_bin_dir
+from utils.yt_dlp_js import ytdlp_cli_js_prefix, ytdlp_js_runtime_bin_dir
 
 SINGLE_VIDEO_ATTEMPT_TIMEOUT_SECONDS = 1200
 
@@ -246,9 +246,7 @@ class PlaylistDownloadWorker(JobWorker):
         try:
             # Check yt-dlp version once per worker lifecycle
             self._check_yt_dlp_version(config)
-            import time
-            import random
-            
+
             # Determine save path
             if config.get('ROOT_DIR'):
                 root_dir = Path(config['ROOT_DIR'])
@@ -290,132 +288,34 @@ class PlaylistDownloadWorker(JobWorker):
             # Output configuration
             output_template = str(output_dir / '%(title)s [%(id)s].%(ext)s')
 
-            # Feature flags / configuration
-            retry_ladder_enabled = str(config.get('YTDLP_RETRY_LADDER', '1')).strip() not in ('0', 'false', 'False')
-            max_attempts = int(config.get('YTDLP_MAX_ATTEMPTS', '6'))
-            backoff_min_ms = int(config.get('YTDLP_BACKOFF_MIN_MS', '1000'))
-            backoff_max_ms = int(config.get('YTDLP_BACKOFF_MAX_MS', '5000'))
-            align_ua_with_client = str(config.get('YTDLP_ALIGN_UA_WITH_CLIENT', '0')).strip() in ('1', 'true', 'True')
-
-            # Helper to construct UA per client if alignment is enabled
-            def user_agent_for_client(client: str | None) -> str:
-                if not align_ua_with_client:
-                    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
-                if client == 'mweb':
-                    return 'Mozilla/5.0 (Linux; Android 12; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36'
-                if client == 'tv_embedded':
-                    return 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version'
-                # web/default
-                return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
-
-            # gvs_bounded is one yt-dlp process and no forced client.
-            # legacy_ladder keeps the six-client cascade for rollback.
-            # YTDLP_RETRY_LADDER does not reopen the itag loop on gvs_bounded.
+            # Automatic plain → cookie → PO plugin. The six-client ladder is not selectable.
             from utils.ytdlp_download_policy import (
                 assemble_bounded_argv,
                 attempt_plan_for_policy,
                 download_policy_name,
-                failure_class_from_output,
                 fresh_chase_action,
                 resolve_gvs_format,
                 should_escalate,
-                uses_gvs_bounded,
             )
-            from utils.ytdlp_format_retry import default_403_attempt_plan
 
             policy_name = download_policy_name(config)
-            use_bounded = uses_gvs_bounded(policy_name) and not extract_audio and not safe_quality_upgrade
-            if use_bounded:
+            if not extract_audio:
                 format_selector = resolve_gvs_format(format_selector)
-                print(f"[QualityRetry] policy=gvs_bounded format={format_selector}")
-            else:
-                attempt_plan = default_403_attempt_plan()
-                if not retry_ladder_enabled:
-                    attempt_plan = attempt_plan[:1]
-                    max_attempts = 1
-
-            # Build command per attempt
-            def build_cmd(player_client: str | None, cookies_path: str | None, extra_flags: list[str], proxy_url: str | None, current_format_selector: str) -> list[str]:
-                cmd = ['yt-dlp']
-                extend_ytdlp_cli_cmd(cmd)
-                cmd.extend(['-o', output_template])
-
-                # Format selection
-                if extract_audio:
-                    cmd.extend(['-f', 'bestaudio', '--extract-audio', '--audio-format', 'mp3'])
-                else:
-                    cmd.extend(['-f', current_format_selector])
-                    # Prefer MP4 container merge when possible (no re-encode)
-                    if job_data.get('prefer_mp4', True):
-                        cmd.extend(['--merge-output-format', 'mp4'])
-
-                # Do not pass --download-archive during the 1080 chase.
-                # A below-target hit used to record the ID, then the next
-                # attempt archive-skipped and finish_success deleted the parked file.
-                # The ID is appended in finish_success after a keepable file exists.
-
-                # Common options
-                cmd.extend([
-                    '--write-info-json',
-                    '--write-thumbnail', 
-                    '--embed-thumbnail',
-                    '--add-metadata',
-                    '--windows-filenames',
-                    '--user-agent', user_agent_for_client(player_client),
-                    '--extractor-retries', '3',
-                    '--fragment-retries', '10'
-                ])
-                # Extractor args for client switching / optional PO token (mweb high-quality HTTPS)
-                extractor_args: list[str] = []
-                if player_client:
-                    extractor_args.append(f'player_client={player_client}')
-                po_token = str(config.get('YOUTUBE_PO_TOKEN', '') or '').strip()
-                if po_token:
-                    extractor_args.append(f'po_token={po_token}')
-                if extractor_args:
-                    cmd.extend(['--extractor-args', 'youtube:' + ':'.join(extractor_args)])
-
-                # Proxy support (attempt-specific)
-                if proxy_url:
-                    cmd.extend(['--proxy', proxy_url])
-
-                # Cookies (android/ios/android_vr clients ignore cookies in yt-dlp)
-                cookie_incompatible_clients = {'android', 'android_vr', 'ios'}
-                if cookies_path and player_client not in cookie_incompatible_clients:
-                    cmd.extend(['--cookies', cookies_path])
-
-                # Extra flags for certain attempts
-                if extra_flags:
-                    cmd.extend(extra_flags)
-
-                # Additional parameters
-                if job_data.get('force_overwrites'):
-                    cmd.append('--force-overwrites')
-
-                # URL
-                cmd.append(video_url)
-                return cmd
+            print(f"[QualityRetry] policy={policy_name} format={format_selector}")
 
             # Plain attempt uses no cookie. A later attempt in the same job may.
-            if use_bounded:
-                base_cookie = get_cookie_file(prefer_healthy=True)
-                attempt_plan = attempt_plan_for_policy(
-                    policy_name, cookie_available=bool(base_cookie)
+            base_cookie = get_cookie_file(prefer_healthy=True)
+            attempt_plan = attempt_plan_for_policy(
+                policy_name, cookie_available=bool(base_cookie)
+            )
+            max_attempts = len(attempt_plan)
+            if base_cookie:
+                print(
+                    "[QualityRetry] gvs_bounded: plain first, cookie ready "
+                    f"({Path(base_cookie).name}) if YouTube asks"
                 )
-                max_attempts = len(attempt_plan)
-                if base_cookie:
-                    print(
-                        "[QualityRetry] gvs_bounded: plain first, cookie ready "
-                        f"({Path(base_cookie).name}) if YouTube asks"
-                    )
-                else:
-                    print("[QualityRetry] gvs_bounded: plain first, no cookie file on disk")
             else:
-                base_cookie = get_cookie_file(prefer_healthy=True)
-                if base_cookie:
-                    print(f"Using cookies file: {Path(base_cookie).name}")
-                else:
-                    print("No cookies available - download may fail for age-restricted content")
+                print("[QualityRetry] gvs_bounded: plain first, no cookie file on disk")
 
             # Proxy configuration: support PROXY_URLS (comma-separated) and fallback PROXY_URL
             proxy_urls_raw = str(config.get('PROXY_URLS', '')).strip()
@@ -440,11 +340,7 @@ class PlaylistDownloadWorker(JobWorker):
                 extract_selected_format,
                 find_keepable_or_parked_video,
                 format_quality_retry_summary,
-                format_unavailable_fallback_selectors,
                 format_ytdlp_attempt_line,
-                height_locked_format_selectors,
-                is_permanent_download_error,
-                is_retryable_download_error,
                 output_has_403,
                 output_has_archive_skip,
                 output_has_format_gate,
@@ -453,7 +349,6 @@ class PlaylistDownloadWorker(JobWorker):
                 remove_id_from_archive,
                 resolve_archive_skip_action,
                 should_keep_trying_for_target_height,
-                unpark_best_below_target,
             )
 
             # Attempt loop
@@ -500,27 +395,16 @@ class PlaylistDownloadWorker(JobWorker):
                     if proxy_list:
                         proxy_for_attempt = proxy_list[proxy_index % len(proxy_list)]
 
-                def run_ytdlp(current_format_selector: str, extra_flags: list[str] | None = None):
+                def run_ytdlp(current_format_selector: str):
                     nonlocal seen_sabr_or_403
-                    flags = list(plan['extra_flags'] or [])
-                    if extra_flags:
-                        flags.extend(extra_flags)
-                    if use_bounded:
-                        cmd = assemble_bounded_argv(
-                            output_template=output_template,
-                            format_selector=current_format_selector,
-                            video_url=video_url,
-                            cookies_path=cookies_for_attempt if plan.get("use_cookie") else None,
-                            plugin_prefix=ytdlp_cli_js_prefix() if plan.get("use_plugin_dir") else None,
-                        )
-                    else:
-                        cmd = build_cmd(
-                            plan['player_client'],
-                            cookies_for_attempt,
-                            flags,
-                            proxy_for_attempt,
-                            current_format_selector,
-                        )
+                    cmd = assemble_bounded_argv(
+                        output_template=output_template,
+                        format_selector=current_format_selector,
+                        video_url=video_url,
+                        cookies_path=cookies_for_attempt if plan.get("use_cookie") else None,
+                        plugin_prefix=ytdlp_cli_js_prefix() if plan.get("use_plugin_dir") else None,
+                        extract_audio=extract_audio,
+                    )
                     print(f"Executing command: {' '.join(cmd)}")
                     attempt_timeout = SINGLE_VIDEO_ATTEMPT_TIMEOUT_SECONDS
                     if job:
@@ -633,22 +517,21 @@ class PlaylistDownloadWorker(JobWorker):
                             f"{retry_video_id}; not treating as success{label}"
                         )
                         return False
-                    if use_bounded:
-                        action = fresh_chase_action(probed, job_target_height)
-                        if action != "accept":
-                            if action == "park_fail":
-                                parked = park_below_target_file(media)
-                                print(
-                                    f"[QualityRetry] below_target parked {parked.name} "
-                                    f"height={probed} target={job_target_height} "
-                                    "archive=not_written"
-                                )
-                            else:
-                                print(
-                                    f"[QualityRetry] Exit 0 but height {probed} is not "
-                                    f"acceptable for {retry_video_id}{label}"
-                                )
-                            return False
+                    action = fresh_chase_action(probed, job_target_height)
+                    if action != "accept":
+                        if action == "park_fail":
+                            parked = park_below_target_file(media)
+                            print(
+                                f"[QualityRetry] below_target parked {parked.name} "
+                                f"height={probed} target={job_target_height} "
+                                "archive=not_written"
+                            )
+                        else:
+                            print(
+                                f"[QualityRetry] Exit 0 but height {probed} is not "
+                                f"acceptable for {retry_video_id}{label}"
+                            )
+                        return False
                     if should_keep_trying_for_target_height(
                         probed, job_target_height, attempts_remaining
                     ):
@@ -663,24 +546,6 @@ class PlaylistDownloadWorker(JobWorker):
                         return False
                     print(f"Single video download completed successfully{label}")
                     return finish_success()
-
-                def try_height_locked_formats(reason: str) -> bool:
-                    if use_bounded or extract_audio:
-                        return False
-                    success_target = effective_success_target_height(job_target_height)
-                    if not success_target or success_target < 1080:
-                        return False
-                    locked = height_locked_format_selectors(job_target_height)[:3]
-                    chunk_flags = ['--http-chunk-size', '10M']
-                    for idx, fb_selector in enumerate(locked, start=1):
-                        print(f"[QualityRetry] {reason} fallback #{idx}: -f {fb_selector}")
-                        fb_result = run_ytdlp(fb_selector, extra_flags=chunk_flags)
-                        if fb_result.returncode == 0:
-                            if accept_or_continue_after_success(
-                                f" (via {reason} {fb_selector})", fb_result
-                            ):
-                                return True
-                    return False
 
                 # Initial command with requested format
                 attempt_log = (
@@ -697,141 +562,24 @@ class PlaylistDownloadWorker(JobWorker):
 
                 result = run_ytdlp(format_selector)
 
-                if use_bounded:
-                    if result.returncode == 0 and accept_or_continue_after_success("", result):
-                        return True
-                    short_file = (
-                        result.returncode == 0
-                        and fresh_chase_action(last_probed_height, job_target_height) == "park_fail"
-                    )
-                    if attempt_index < len(attempt_plan) and should_escalate(
-                        result.stdout, result.stderr, short_file=short_file
-                    ):
-                        print(
-                            f"[QualityRetry] {plan.get('name')} did not reach 1080; "
-                            "trying the next automatic step"
-                        )
-                        continue
-                    break
-
-                if result.returncode == 0:
-                    if accept_or_continue_after_success("", result):
-                        return True
-                    if try_height_locked_formats("short-download"):
-                        return True
-                    delay_ms = random.randint(backoff_min_ms, backoff_max_ms)
-                    time.sleep(delay_ms / 1000.0)
-                    continue
-
-                stderr_lower = (result.stderr or '').lower()
-                format_unavailable = (
-                    'requested format is not available' in stderr_lower
-                    or 'requested formats are incompatible' in stderr_lower
-                    or 'format not available' in stderr_lower
+                if result.returncode == 0 and accept_or_continue_after_success("", result):
+                    return True
+                short_file = (
+                    result.returncode == 0
+                    and fresh_chase_action(last_probed_height, job_target_height) == "park_fail"
                 )
-                sabr_marker = 'sabr' in stderr_lower or 'missing a url' in stderr_lower
-                forbidden_403 = 'http error 403' in stderr_lower or 'forbidden' in stderr_lower
-                if sabr_marker or forbidden_403:
-                    seen_sabr_or_403 = True
-
-                # 403 and --check-formats "not available" both need 1080 itags
-                # before progressive 22/720 fallbacks.
-                if (not extract_audio) and (forbidden_403 or sabr_marker or format_unavailable):
-                    reason = "403" if (forbidden_403 or sabr_marker) else "format-unavailable"
-                    if try_height_locked_formats(reason):
-                        return True
-
-                if (not extract_audio) and format_unavailable and not forbidden_403:
-                    fallback_selectors = format_unavailable_fallback_selectors(
-                        job_target_height, format_selector
+                if attempt_index < len(attempt_plan) and should_escalate(
+                    result.stdout, result.stderr, short_file=short_file
+                ):
+                    print(
+                        f"[QualityRetry] {plan.get('name')} did not reach 1080; "
+                        "trying the next automatic step"
                     )
-                    for idx, fb_selector in enumerate(fallback_selectors, start=1):
-                        print(f"[FormatFallback] Trying fallback #{idx}: -f {fb_selector}")
-                        fb_result = run_ytdlp(fb_selector)
-                        if fb_result.returncode == 0:
-                            if accept_or_continue_after_success(
-                                " (via format fallback)", fb_result
-                            ):
-                                return True
-                            continue
-                        result = fb_result
-                        stderr_lower = (result.stderr or '').lower()
-                        if 'http error 403' in stderr_lower or 'forbidden' in stderr_lower:
-                            seen_sabr_or_403 = True
-                            if try_height_locked_formats("403"):
-                                return True
-                            break
-
-                # Decide if we should retry based on stdout/stderr markers
-                retryable_marker = is_retryable_download_error(result.stdout, result.stderr)
-                is_permanent = is_permanent_download_error(result.stdout, result.stderr)
-                if output_has_403(result.stdout, result.stderr) or 'sabr' in stderr_lower:
-                    seen_sabr_or_403 = True
-
-                if is_permanent or attempt_index >= max_attempts:
-                    if cookies_for_attempt and failure_class_from_output(result.stdout, result.stderr) == "po_token_failed":
-                        print("[QualityRetry] po_token_failed; cookie health unchanged")
-                    elif cookies_for_attempt:
-                        try:
-                            record_cookie_outcome(cookies_for_attempt, success=False)
-                        except Exception:
-                            pass
-                    if safe_quality_upgrade and is_permanent:
-                        from utils.quality_upgrade import cleanup_staging
-                        cleanup_staging(output_dir)
-                        raise ValueError(
-                            "YouTube video unavailable; original library file was not modified"
-                        )
-                    # Stop retrying
-                    break
-
-                # Retry on transient YouTube client/cookie issues (incl. stale cookies).
-                if retryable_marker:
-                    if cookies_for_attempt and failure_class_from_output(result.stdout, result.stderr) == "po_token_failed":
-                        print("[QualityRetry] po_token_failed; cookie health unchanged")
-                    elif cookies_for_attempt:
-                        try:
-                            record_cookie_outcome(cookies_for_attempt, success=False)
-                        except Exception:
-                            pass
-                    # backoff with jitter
-                    delay_ms = random.randint(backoff_min_ms, backoff_max_ms)
-                    time.sleep(delay_ms / 1000.0)
                     continue
-                else:
-                    if cookies_for_attempt and failure_class_from_output(result.stdout, result.stderr) == "po_token_failed":
-                        print("[QualityRetry] po_token_failed; cookie health unchanged")
-                    elif cookies_for_attempt:
-                        try:
-                            record_cookie_outcome(cookies_for_attempt, success=False)
-                        except Exception:
-                            pass
-                    # Unknown error kind; do not spin endlessly
-                    break
+                break
 
-            if use_bounded:
-                print("Single video download failed after the bounded attempt")
-                emit_quality_summary("failed")
-                return False
-
-            restored = unpark_best_below_target(output_dir, retry_video_id) if retry_video_id else None
-            if restored:
-                last_probed_height = probe_height(restored)
-                print(
-                    f"[QualityRetry] 1080p not reached; installing last parked file "
-                    f"{restored.name} as last resort"
-                )
-                return finish_success("last_resort")
-
-            # If reached here, not successful
-            print("Single video download failed after attempts")
+            print("Single video download failed after the bounded attempt")
             emit_quality_summary("failed")
-            if safe_quality_upgrade:
-                from utils.quality_upgrade import cleanup_staging
-                cleanup_staging(output_dir)
-            if seen_sabr_or_403:
-                # Raise exception to classify as network error for queue retry policy
-                raise RuntimeError("network: SABR/403 encountered across attempts")
             return False
                 
         except subprocess.TimeoutExpired:

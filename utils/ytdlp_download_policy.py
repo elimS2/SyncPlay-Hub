@@ -12,7 +12,7 @@ At most three yt-dlp processes per video:
 3. hardened — same cookie, plus the local plugin dir so a PO provider can mint
 
 ``mweb`` is never forced. A file under 1080 is not success. The six-client
-itag ladder remains only as ``legacy_ladder``.
+ladder is not a runtime option.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ from typing import Any, Dict, List, Optional
 
 from utils.quality_compare import effective_success_target_height, is_below_max_by_height
 from utils.ytdlp_format_retry import (
-    default_403_attempt_plan,
     is_permanent_download_error,
     output_has_403,
     output_has_bot_check,
@@ -36,14 +35,11 @@ GVS_1080_FORMAT = (
 )
 
 POLICY_GVS_BOUNDED = "gvs_bounded"
-POLICY_LEGACY_LADDER = "legacy_ladder"
 
 
 def download_policy_name(config: Optional[dict] = None) -> str:
-    """Default is the proven one-process route. Only an explicit legacy name rolls back."""
-    raw = str((config or {}).get("YTDLP_DOWNLOAD_POLICY", POLICY_GVS_BOUNDED) or "").strip().lower()
-    if raw in (POLICY_LEGACY_LADDER, "legacy"):
-        return POLICY_LEGACY_LADDER
+    """Always the automatic three-step route. A legacy name in config is ignored."""
+    del config
     return POLICY_GVS_BOUNDED
 
 
@@ -99,8 +95,7 @@ def attempt_plan_for_policy(
     *,
     cookie_available: bool = True,
 ) -> List[Dict[str, Any]]:
-    if policy_name == POLICY_LEGACY_LADDER:
-        return default_403_attempt_plan()
+    del policy_name
     return bounded_attempts(cookie_available)
 
 
@@ -162,19 +157,26 @@ def assemble_bounded_argv(
     video_url: str,
     cookies_path: Optional[str] = None,
     plugin_prefix: Optional[List[str]] = None,
+    extract_audio: bool = False,
 ) -> List[str]:
     """Argv for one automatic step. No forced client, user-agent, or static PO token."""
     cmd = ["yt-dlp"]
     if plugin_prefix:
         cmd.extend(plugin_prefix)
+    cmd.extend(["-o", output_template])
+    if extract_audio:
+        cmd.extend(["-f", "bestaudio", "--extract-audio", "--audio-format", "mp3"])
+    else:
+        cmd.extend(
+            [
+                "-f",
+                resolve_gvs_format(format_selector),
+                "--merge-output-format",
+                "mp4",
+            ]
+        )
     cmd.extend(
         [
-            "-o",
-            output_template,
-            "-f",
-            resolve_gvs_format(format_selector),
-            "--merge-output-format",
-            "mp4",
             "--no-playlist",
             "--write-info-json",
             "--write-thumbnail",

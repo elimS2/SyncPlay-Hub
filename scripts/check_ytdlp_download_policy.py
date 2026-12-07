@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT))
 
 from utils.ytdlp_download_policy import (
     POLICY_GVS_BOUNDED,
-    POLICY_LEGACY_LADDER,
     assemble_bounded_argv,
     attempt_plan_for_policy,
     blocks_when_po_provider_down,
@@ -30,12 +29,10 @@ from utils.ytdlp_format_retry import park_below_target_file, record_id_in_archiv
 def test_default_policy_is_bounded() -> None:
     assert download_policy_name({}) == POLICY_GVS_BOUNDED
     assert download_policy_name({"YTDLP_RETRY_LADDER": "1"}) == POLICY_GVS_BOUNDED
-    assert download_policy_name({"YTDLP_DOWNLOAD_POLICY": "legacy_ladder"}) == POLICY_LEGACY_LADDER
+    assert download_policy_name({"YTDLP_DOWNLOAD_POLICY": "legacy_ladder"}) == POLICY_GVS_BOUNDED
 
 
-def test_legacy_ladder_still_has_six_steps() -> None:
-    plan = attempt_plan_for_policy(POLICY_LEGACY_LADDER)
-    assert len(plan) == 6
+def test_legacy_name_is_ignored() -> None:
     with_cookie = bounded_attempts(True)
     assert [step["name"] for step in with_cookie] == ["plain", "cookie", "hardened"]
     assert with_cookie[0]["use_cookie"] is False
@@ -116,8 +113,8 @@ def test_po_failure_is_read_from_stdout() -> None:
 def main() -> int:
     test_default_policy_is_bounded()
     print("[PASS] test_default_policy_is_bounded")
-    test_legacy_ladder_still_has_six_steps()
-    print("[PASS] test_legacy_ladder_still_has_six_steps")
+    test_legacy_name_is_ignored()
+    print("[PASS] test_legacy_name_is_ignored")
     test_closed_po_port_still_builds_one_command()
     print("[PASS] test_closed_po_port_still_builds_one_command")
     test_short_file_is_parked_and_not_archived()

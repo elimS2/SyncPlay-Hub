@@ -5,6 +5,7 @@ Refactored YouTube Playlist Player - Main Application
 
 import argparse
 import datetime
+import time
 import os
 import sys
 from pathlib import Path
@@ -169,6 +170,12 @@ def _check_port_in_use(port):
             return result == 0  # 0 means connection successful (port in use)
     except Exception:
         return False
+
+def _pid_file_process_alive() -> bool:
+    """True when syncplay_hub.pid names a process that is still running."""
+    existing_pid = _read_pid_file()
+    return bool(existing_pid and _is_process_running(existing_pid))
+
 
 def _check_server_already_running(port=8000):
     """Check if server is already running and display info."""
@@ -1109,6 +1116,16 @@ def main():
     parser.set_defaults(https=None)
     args = parser.parse_args()
     
+    # A Restart click starts this process while the old one still holds the port.
+    # Wait for that handoff instead of exiting and leaving nothing listening.
+    if not args.force and (_check_port_in_use(args.port) or _pid_file_process_alive()):
+        print(f"Port {args.port} is busy. Waiting up to 15s for the previous server to exit.")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if not _check_port_in_use(args.port) and not _pid_file_process_alive():
+                break
+            time.sleep(0.4)
+
     # Check if server is already running (unless --force is used)
     if not args.force and _check_server_already_running(args.port):
         sys.exit(1)
