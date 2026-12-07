@@ -21,7 +21,7 @@ sys.path.append(str(Path(__file__).parent.parent.parent))
 from services.job_types import JobWorker, Job, JobType
 from utils.cookies_manager import get_random_cookie_file, get_cookie_file, record_cookie_outcome
 from utils.process_runner import run_logged_command
-from utils.yt_dlp_js import extend_ytdlp_cli_cmd, ytdlp_js_runtime_bin_dir
+from utils.yt_dlp_js import extend_ytdlp_cli_cmd, ytdlp_cli_js_prefix, ytdlp_js_runtime_bin_dir
 
 SINGLE_VIDEO_ATTEMPT_TIMEOUT_SECONDS = 1200
 
@@ -318,6 +318,7 @@ class PlaylistDownloadWorker(JobWorker):
                 failure_class_from_output,
                 fresh_chase_action,
                 resolve_gvs_format,
+                should_escalate,
                 uses_gvs_bounded,
             )
             from utils.ytdlp_format_retry import default_403_attempt_plan
@@ -326,8 +327,6 @@ class PlaylistDownloadWorker(JobWorker):
             use_bounded = uses_gvs_bounded(policy_name) and not extract_audio and not safe_quality_upgrade
             if use_bounded:
                 format_selector = resolve_gvs_format(format_selector)
-                attempt_plan = attempt_plan_for_policy(policy_name)
-                max_attempts = 1
                 print(f"[QualityRetry] policy=gvs_bounded format={format_selector}")
             else:
                 attempt_plan = default_403_attempt_plan()
@@ -397,10 +396,20 @@ class PlaylistDownloadWorker(JobWorker):
                 cmd.append(video_url)
                 return cmd
 
-            # Select initial cookie. The bounded route proved 1080p with no account cookie.
+            # Plain attempt uses no cookie. A later attempt in the same job may.
             if use_bounded:
-                base_cookie = None
-                print("[QualityRetry] gvs_bounded: no account cookie and no user-agent")
+                base_cookie = get_cookie_file(prefer_healthy=True)
+                attempt_plan = attempt_plan_for_policy(
+                    policy_name, cookie_available=bool(base_cookie)
+                )
+                max_attempts = len(attempt_plan)
+                if base_cookie:
+                    print(
+                        "[QualityRetry] gvs_bounded: plain first, cookie ready "
+                        f"({Path(base_cookie).name}) if YouTube asks"
+                    )
+                else:
+                    print("[QualityRetry] gvs_bounded: plain first, no cookie file on disk")
             else:
                 base_cookie = get_cookie_file(prefer_healthy=True)
                 if base_cookie:
@@ -501,6 +510,8 @@ class PlaylistDownloadWorker(JobWorker):
                             output_template=output_template,
                             format_selector=current_format_selector,
                             video_url=video_url,
+                            cookies_path=cookies_for_attempt if plan.get("use_cookie") else None,
+                            plugin_prefix=ytdlp_cli_js_prefix() if plan.get("use_plugin_dir") else None,
                         )
                     else:
                         cmd = build_cmd(
@@ -674,6 +685,7 @@ class PlaylistDownloadWorker(JobWorker):
                 # Initial command with requested format
                 attempt_log = (
                     f"attempt={attempt_index}/{min(max_attempts, len(attempt_plan))} "
+                    f"step={plan.get('name') or 'legacy'} "
                     f"client={plan['player_client'] or 'web'} "
                     f"cookie={(Path(cookies_for_attempt).name if cookies_for_attempt else 'none')} "
                     f"proxy={(proxy_for_attempt or 'none')} "
@@ -685,11 +697,26 @@ class PlaylistDownloadWorker(JobWorker):
 
                 result = run_ytdlp(format_selector)
 
+                if use_bounded:
+                    if result.returncode == 0 and accept_or_continue_after_success("", result):
+                        return True
+                    short_file = (
+                        result.returncode == 0
+                        and fresh_chase_action(last_probed_height, job_target_height) == "park_fail"
+                    )
+                    if attempt_index < len(attempt_plan) and should_escalate(
+                        result.stdout, result.stderr, short_file=short_file
+                    ):
+                        print(
+                            f"[QualityRetry] {plan.get('name')} did not reach 1080; "
+                            "trying the next automatic step"
+                        )
+                        continue
+                    break
+
                 if result.returncode == 0:
                     if accept_or_continue_after_success("", result):
                         return True
-                    if use_bounded:
-                        break
                     if try_height_locked_formats("short-download"):
                         return True
                     delay_ms = random.randint(backoff_min_ms, backoff_max_ms)
@@ -709,16 +736,10 @@ class PlaylistDownloadWorker(JobWorker):
 
                 # 403 and --check-formats "not available" both need 1080 itags
                 # before progressive 22/720 fallbacks.
-                if use_bounded and (forbidden_403 or sabr_marker or format_unavailable):
-                    break
-
                 if (not extract_audio) and (forbidden_403 or sabr_marker or format_unavailable):
                     reason = "403" if (forbidden_403 or sabr_marker) else "format-unavailable"
                     if try_height_locked_formats(reason):
                         return True
-
-                if use_bounded:
-                    break
 
                 if (not extract_audio) and format_unavailable and not forbidden_403:
                     fallback_selectors = format_unavailable_fallback_selectors(

@@ -3,7 +3,7 @@
 Status: `REVIEWED / READY FOR LOCAL WORK`  
 Owner: Job Queue / `playlist_download_worker`  
 Repo scope: `Youtube` (this working tree, `C:\Users\eL\Dropbox\Programming\CursorProjects\Youtube`)  
-Last updated: 2026-12-07T17:44:58Z  
+Last updated: 2026-12-07T17:52:31Z  
 Prompt: library card **#6 Create Plan**, id 6, revision 4, content hash `e827431e9d77ba44364e435e53a1e4852e06a3060bc34ec3c50efb7da8008c62`  
 Active skin: **Skin A — Prove one provider, then bind it** (default)
 
@@ -396,6 +396,14 @@ Phase 2 result, 2026-12-07T17:44:58Z.
 - The bgutil terminal started for the gate was stopped at the operator's request. Port 4416 was closed afterward.
 - Flask has not been restarted. The running server still has the old worker until the header Restart button. Phase 3 has not started.
 
+Automatic escalation, 2026-12-07T17:52:31Z. The operator rejected a design that only works with no cookies until a person flips a mode. `gvs_bounded` now has three steps in one job, and it stops at the first file whose height is at least 1080:
+
+1. `plain` — no cookie, no plugin dir. This is the command that saved format 137.
+2. `cookie` — same command plus one healthy cookie, only if step 1 hit a bot-check, 403, SABR, a PO-token failure, or a file under 1080.
+3. `hardened` — same cookie plus the local plugin dir, so a PO provider can mint. Still no forced `mweb`, no user-agent, no static token, and no per-itag loop.
+
+A private or removed video does not escalate. There is no `YTDLP_DOWNLOAD_POLICY` change for the operator to make when YouTube gets stricter. `legacy_ladder` remains the rollback. If no cookie file exists, step 2 is skipped and the hardened step runs without a cookie.
+
 ### Phase 3 — One live video through the worker
 
 Goal: `#69117`'s video becomes a real 1080p library file via the queue, or the job fails cleanly without a 60-minute mint loop.
@@ -519,6 +527,7 @@ Deferred, not open:
 - 2026-12-07T17:14:34Z — Phase 1 candidate 1 (bgutil + mweb) failed: storyboards only, n-challenge error. No winner. No yt-dlp upgrade. No commit.
 - 2026-12-07T17:26:09Z — Phase 1 gate passed after installing yt-dlp 2026.12.6. Temp file and library file both probe at 1080. Commit `e6efea9` is on `origin/main`. Phase 2 still needs an explicit yes.
 - 2026-12-07T17:44:58Z — Phase 2 code is in the worker. `gvs_bounded` is one process, no mweb force, no cookie, no user-agent. A short file is parked and not accepted. bgutil is not required. The process on port 4416 was stopped. Flask was not restarted. Phase 3 waits for an explicit yes.
+- 2026-12-07T17:52:31Z — **Automatic escalation.** Supersedes the "never pass cookies" sentence for `gvs_bounded`. The first step is still plain. Cookie and then the PO plugin run in the same job only when YouTube blocks or the file is under 1080. Maximum three processes. No mode switch.
 
 ## Review history
 
