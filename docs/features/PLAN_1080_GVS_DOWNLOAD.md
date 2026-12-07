@@ -506,7 +506,7 @@ Deferred, not open:
 - 2026-12-07T16:42:58Z — Confirmation review, same critic, verdict `APPROVE WITH DEFERRED`, CRITICAL 0, HIGH 0, MEDIUM 0, LOW 0. Status is `REVIEWED / READY FOR LOCAL WORK`. Phase 0 still waits for an explicit operator yes. Deferred work is Phase 4, Phase 5, and the Jobs UI label already named in the plan.
 - 2026-12-07T17:07:16Z — Phase 0 done. Job already COMPLETED at 16:13:05Z as 360p last resort and archived. Library file kept. No commit.
 - 2026-12-07T17:14:34Z — Phase 1 candidate 1 (bgutil + mweb) failed: storyboards only, n-challenge error. No winner. No yt-dlp upgrade. No commit.
-- 2026-12-07T17:26:09Z — Phase 1 gate passed after installing yt-dlp 2026.12.6. Temp file and library file both probe at 1080. Phase 2 still needs an explicit yes.
+- 2026-12-07T17:26:09Z — Phase 1 gate passed after installing yt-dlp 2026.12.6. Temp file and library file both probe at 1080. Commit `e6efea9` is on `origin/main`. Phase 2 still needs an explicit yes.
 
 ## Review history
 
