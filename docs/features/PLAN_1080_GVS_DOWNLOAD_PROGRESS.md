@@ -6,8 +6,8 @@ Predecessor: [`DOWNLOAD_LADDER_INTEGRITY_PLAN.md`](DOWNLOAD_LADDER_INTEGRITY_PLA
 
 Status: `REVIEWED / READY FOR LOCAL WORK`  
 Active skin: Skin A — Prove one provider, then bind it  
-Last updated: 2026-12-07T17:26:09Z  
-Implementation: Phase 1 gate passed. yt-dlp is 2026.12.6. Temp file and the library file for `S9NX1iS0Bm0` both probe at height 1080. Phase 2 has not started.
+Last updated: 2026-12-07T17:44:58Z  
+Implementation: Phase 2 code is written and the three check scripts passed. Flask has not been restarted, so the running server still uses the old ladder until the header Restart button. Phase 3 has not started.
 
 This repo has no Jira project and no tenant KB database. Do not expect a ticket key or a `kb_repo_memory_catalog` row. Keep this file, the plan, and the canvas in sync. Append to the log. Do not rewrite old lines.
 
@@ -17,7 +17,7 @@ This repo has no Jira project and no tenant KB database. Do not expect a ticket 
 |-------|--------|------|
 | 0 Stop job `#69117` | DONE 2026-12-07T17:07:16Z | Already COMPLETED at 16:13:05Z as 360p last resort. No cancel. 360p file and archive line kept |
 | 1 CLI 1080 gate | PASS 2026-12-07T17:26:09Z | yt-dlp 2026.12.6. Temp `137+140-4` height 1080. mweb still 360p only |
-| 2 Bind winner into worker | NOT STARTED | No worker edit before the gate names a winner |
+| 2 Bind winner into worker | CODE DONE 2026-12-07T17:44:58Z | One process, no mweb force. Short file is not accepted. Flask not restarted |
 | 3 One live video `S9NX1iS0Bm0` | NOT STARTED | After Flask Restart |
 | 4 Historical recovery | NOT STARTED | Separate yes after Phase 3 |
 | 5 Remove `legacy_ladder` | NOT STARTED | After a later News cycle |
@@ -43,3 +43,4 @@ Observed while writing the plan, not a Phase 1 result:
 - 2026-12-07T17:14:34Z — Phase 1 candidate 1. Started bgutil 1.3.1 on `127.0.0.1:4416` (ping ok). `scripts/check_ytdlp_1080_gate.py` without `--plugin-dirs`. yt-dlp `2026.07.04` from `Python311\Scripts\yt-dlp.EXE`. Deno `2.8.3` failed the n challenge: `a.addOnDisposeCallback is not a function`, player `4478f82b`. mweb `--list-formats` showed only `sb0`–`sb3`. Exit code 2. Library snapshot unchanged (47,151,786 bytes). Default client, in the verbose skip-download only, selected `399+251`. No download, no upgrade, no commit. bgutil left running.
 - 2026-12-07T17:26:09Z — Operator agreed to upgrade. Installed `yt-dlp[default]==2026.12.6` and `yt-dlp-ejs==0.9.0`. `requirements.txt` floor is `>=2026.12.6`. certifi moved to `2026.11.20` because the new yt-dlp requires it. mweb on the new binary still only offered storyboards and format 18. Default client listed `137` at 1920x1080. Temp download selected `137+140-4`, 183,355,177 bytes, `probe_height` 1080, path `D:\music\Youtube\Playlists\_gate_1080\S9NX1iS0Bm0\`. Job `#69099` restarted at 17:20:26Z outside this phase and completed at 17:24:39Z with `final_height=1080 outcome=accept`. Library file is 184,915,990 bytes, height 1080. No worker code change.
 - 2026-12-07T17:26:09Z — Commit `e6efea9` pushed to `origin/main`. It records the yt-dlp floor, the gate script, and this plan. Worker code is not in that commit.
+- 2026-12-07T17:44:58Z — Phase 2. Operator yes via prompt #2. Added `utils/ytdlp_download_policy.py` and `scripts/check_ytdlp_download_policy.py`. `playlist_download_worker._download_single_video` uses `gvs_bounded` for normal video downloads. `extract_audio` and `safe_quality_upgrade` stay on the ladder. bgutil PID tree stopped; port 4416 closed. Checks passed: download policy, format retry, wpc-headless. Flask not restarted. Phase 3 not started.

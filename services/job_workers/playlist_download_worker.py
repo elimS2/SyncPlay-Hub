@@ -20,7 +20,10 @@ sys.path.append(str(Path(__file__).parent.parent.parent))
 
 from services.job_types import JobWorker, Job, JobType
 from utils.cookies_manager import get_random_cookie_file, get_cookie_file, record_cookie_outcome
+from utils.process_runner import run_logged_command
 from utils.yt_dlp_js import extend_ytdlp_cli_cmd, ytdlp_js_runtime_bin_dir
+
+SINGLE_VIDEO_ATTEMPT_TIMEOUT_SECONDS = 1200
 
 
 class PlaylistDownloadWorker(JobWorker):
@@ -106,13 +109,15 @@ class PlaylistDownloadWorker(JobWorker):
             if job.job_type == JobType.SINGLE_VIDEO_DOWNLOAD:
                 success = self._download_single_video(
                     playlist_url, config, project_root, target_folder,
-                    download_archive, format_selector, extract_audio, job.job_data
+                    download_archive, format_selector, extract_audio, job.job_data,
+                    job=job,
                 )
             else:
                 success = self._download_playlist(
                     playlist_url, config, project_root, target_folder,
                     download_archive, max_downloads, playlist_start, 
-                    playlist_end, format_selector, extract_audio
+                    playlist_end, format_selector, extract_audio,
+                    job=job,
                 )
             
             return success
@@ -128,7 +133,7 @@ class PlaylistDownloadWorker(JobWorker):
     def _download_playlist(self, playlist_url: str, config: dict, project_root: Path,
                           target_folder: str, download_archive: bool, max_downloads: int,
                           playlist_start: int, playlist_end: int, format_selector: str,
-                          extract_audio: bool) -> bool:
+                          extract_audio: bool, job: Job | None = None) -> bool:
         """Downloads playlist."""
         try:
             # Check yt-dlp version once per worker lifecycle
@@ -180,12 +185,15 @@ class PlaylistDownloadWorker(JobWorker):
             print(f"Executing command: {' '.join(cmd)}")
             
             # Run download with output capture
-            result = subprocess.run(
+            result = run_logged_command(
                 cmd,
+                timeout=int(job.effective_timeout_seconds()) if job else 7200,
                 cwd=str(project_root),
-                capture_output=True,
-                text=True,
-                timeout=7200  # 2 hours timeout for large playlists
+                job_id=job.id if job else None,
+                cancel_check=(
+                    (lambda: job.is_cancellation_requested() or job.should_timeout())
+                    if job else None
+                ),
             )
             
             # Output result for logging
@@ -232,7 +240,8 @@ class PlaylistDownloadWorker(JobWorker):
     
     def _download_single_video(self, video_url: str, config: dict, project_root: Path,
                               target_folder: str, download_archive: bool, 
-                              format_selector: str, extract_audio: bool, job_data: dict) -> bool:
+                              format_selector: str, extract_audio: bool, job_data: dict,
+                              job: Job | None = None) -> bool:
         """Downloads single video."""
         try:
             # Check yt-dlp version once per worker lifecycle
@@ -299,16 +308,32 @@ class PlaylistDownloadWorker(JobWorker):
                 # web/default
                 return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
 
-            # Prepare attempt configurations (ladder).
-            # android/ios/android_vr skip cookies in yt-dlp; android_vr is last
-            # because it often "succeeds" at 720/360 after a 1080p 403.
+            # gvs_bounded is one yt-dlp process and no forced client.
+            # legacy_ladder keeps the six-client cascade for rollback.
+            # YTDLP_RETRY_LADDER does not reopen the itag loop on gvs_bounded.
+            from utils.ytdlp_download_policy import (
+                assemble_bounded_argv,
+                attempt_plan_for_policy,
+                download_policy_name,
+                failure_class_from_output,
+                fresh_chase_action,
+                resolve_gvs_format,
+                uses_gvs_bounded,
+            )
             from utils.ytdlp_format_retry import default_403_attempt_plan
 
-            attempt_plan = default_403_attempt_plan()
-
-            if not retry_ladder_enabled:
-                attempt_plan = attempt_plan[:1]
+            policy_name = download_policy_name(config)
+            use_bounded = uses_gvs_bounded(policy_name) and not extract_audio and not safe_quality_upgrade
+            if use_bounded:
+                format_selector = resolve_gvs_format(format_selector)
+                attempt_plan = attempt_plan_for_policy(policy_name)
                 max_attempts = 1
+                print(f"[QualityRetry] policy=gvs_bounded format={format_selector}")
+            else:
+                attempt_plan = default_403_attempt_plan()
+                if not retry_ladder_enabled:
+                    attempt_plan = attempt_plan[:1]
+                    max_attempts = 1
 
             # Build command per attempt
             def build_cmd(player_client: str | None, cookies_path: str | None, extra_flags: list[str], proxy_url: str | None, current_format_selector: str) -> list[str]:
@@ -325,11 +350,10 @@ class PlaylistDownloadWorker(JobWorker):
                     if job_data.get('prefer_mp4', True):
                         cmd.extend(['--merge-output-format', 'mp4'])
 
-                # Archive: only add if enabled and not explicitly ignored
-                ignore_archive = bool(job_data.get('ignore_archive'))
-                if download_archive and not ignore_archive:
-                    archive_file = output_dir / 'archive.txt'
-                    cmd.extend(['--download-archive', str(archive_file)])
+                # Do not pass --download-archive during the 1080 chase.
+                # A below-target hit used to record the ID, then the next
+                # attempt archive-skipped and finish_success deleted the parked file.
+                # The ID is appended in finish_success after a keepable file exists.
 
                 # Common options
                 cmd.extend([
@@ -337,7 +361,7 @@ class PlaylistDownloadWorker(JobWorker):
                     '--write-thumbnail', 
                     '--embed-thumbnail',
                     '--add-metadata',
-                    '--restrict-filenames',
+                    '--windows-filenames',
                     '--user-agent', user_agent_for_client(player_client),
                     '--extractor-retries', '3',
                     '--fragment-retries', '10'
@@ -373,12 +397,16 @@ class PlaylistDownloadWorker(JobWorker):
                 cmd.append(video_url)
                 return cmd
 
-            # Select initial cookie
-            base_cookie = get_cookie_file(prefer_healthy=True)
-            if base_cookie:
-                print(f"Using cookies file: {Path(base_cookie).name}")
+            # Select initial cookie. The bounded route proved 1080p with no account cookie.
+            if use_bounded:
+                base_cookie = None
+                print("[QualityRetry] gvs_bounded: no account cookie and no user-agent")
             else:
-                print("No cookies available - download may fail for age-restricted content")
+                base_cookie = get_cookie_file(prefer_healthy=True)
+                if base_cookie:
+                    print(f"Using cookies file: {Path(base_cookie).name}")
+                else:
+                    print("No cookies available - download may fail for age-restricted content")
 
             # Proxy configuration: support PROXY_URLS (comma-separated) and fallback PROXY_URL
             proxy_urls_raw = str(config.get('PROXY_URLS', '')).strip()
@@ -399,15 +427,22 @@ class PlaylistDownloadWorker(JobWorker):
             from utils.quality_compare import effective_success_target_height
             from utils.quality_upgrade import find_downloaded_video, probe_height
             from utils.ytdlp_format_retry import (
-                delete_parked_below_target,
+                delete_parked_if_keepable_exists,
                 extract_selected_format,
+                find_keepable_or_parked_video,
                 format_quality_retry_summary,
                 format_unavailable_fallback_selectors,
                 format_ytdlp_attempt_line,
                 height_locked_format_selectors,
+                is_permanent_download_error,
+                is_retryable_download_error,
                 output_has_403,
+                output_has_archive_skip,
                 output_has_format_gate,
                 park_below_target_file,
+                record_id_in_archive,
+                remove_id_from_archive,
+                resolve_archive_skip_action,
                 should_keep_trying_for_target_height,
                 unpark_best_below_target,
             )
@@ -461,23 +496,38 @@ class PlaylistDownloadWorker(JobWorker):
                     flags = list(plan['extra_flags'] or [])
                     if extra_flags:
                         flags.extend(extra_flags)
-                    cmd = build_cmd(
-                        plan['player_client'],
-                        cookies_for_attempt,
-                        flags,
-                        proxy_for_attempt,
-                        current_format_selector,
-                    )
+                    if use_bounded:
+                        cmd = assemble_bounded_argv(
+                            output_template=output_template,
+                            format_selector=current_format_selector,
+                            video_url=video_url,
+                        )
+                    else:
+                        cmd = build_cmd(
+                            plan['player_client'],
+                            cookies_for_attempt,
+                            flags,
+                            proxy_for_attempt,
+                            current_format_selector,
+                        )
                     print(f"Executing command: {' '.join(cmd)}")
-                    run_result = subprocess.run(
+                    attempt_timeout = SINGLE_VIDEO_ATTEMPT_TIMEOUT_SECONDS
+                    if job:
+                        remaining = int(job.effective_timeout_seconds())
+                        if job.started_at:
+                            elapsed = (datetime.utcnow() - job.started_at).total_seconds()
+                            remaining = max(1, int(job.effective_timeout_seconds() - elapsed))
+                        attempt_timeout = min(SINGLE_VIDEO_ATTEMPT_TIMEOUT_SECONDS, remaining)
+                    run_result = run_logged_command(
                         cmd,
+                        timeout=attempt_timeout,
                         cwd=str(project_root),
-                        capture_output=True,
-                        text=True,
-                        encoding='utf-8',
-                        errors='replace',
-                        timeout=3600,
                         env=env,
+                        job_id=job.id if job else None,
+                        cancel_check=(
+                            (lambda: job.is_cancellation_requested() or job.should_timeout())
+                            if job else None
+                        ),
                     )
                     if run_result.stdout:
                         print("=== STDOUT ===")
@@ -505,9 +555,21 @@ class PlaylistDownloadWorker(JobWorker):
                     return run_result
 
                 def finish_success(outcome: str = "accept") -> bool:
-                    emit_quality_summary(outcome)
+                    keepable = None
                     if retry_video_id:
-                        delete_parked_below_target(output_dir, retry_video_id)
+                        keepable = find_keepable_or_parked_video(output_dir, retry_video_id)
+                        if keepable:
+                            delete_parked_if_keepable_exists(output_dir, retry_video_id)
+                            if download_archive and not safe_quality_upgrade:
+                                record_id_in_archive(output_dir / "archive.txt", retry_video_id)
+                        elif not extract_audio:
+                            print(
+                                f"[QualityRetry] Refusing to finalize {retry_video_id}: "
+                                "no keepable file on disk"
+                            )
+                            emit_quality_summary("failed")
+                            return False
+                    emit_quality_summary(outcome)
                     if cookies_for_attempt:
                         try:
                             record_cookie_outcome(cookies_for_attempt, success=True)
@@ -520,16 +582,62 @@ class PlaylistDownloadWorker(JobWorker):
                     self._finalize_single_video_download(config, output_dir, job_data)
                     return True
 
-                def accept_or_continue_after_success(label: str) -> bool:
+                def accept_or_continue_after_success(label: str, run_result=None) -> bool:
                     """Finalize a tall-enough file; park a short one and keep trying."""
                     nonlocal last_probed_height
                     attempts_remaining = min(max_attempts, len(attempt_plan)) - attempt_index
+                    archive_skip = bool(
+                        run_result is not None
+                        and output_has_archive_skip(run_result.stdout, run_result.stderr)
+                    )
+                    if archive_skip and retry_video_id:
+                        action = resolve_archive_skip_action(output_dir, retry_video_id)
+                        print(f"[QualityRetry] archive_skip action={action}{label}")
+                        if action == "keepable":
+                            print(f"Single video download completed successfully{label}")
+                            return finish_success("accept")
+                        if action == "unpark":
+                            print(
+                                f"[QualityRetry] Archive skip with parked file only; "
+                                f"installing last resort{label}"
+                            )
+                            return finish_success("last_resort")
+                        removed = remove_id_from_archive(
+                            output_dir / "archive.txt", retry_video_id
+                        )
+                        print(
+                            f"[QualityRetry] Archive skip with no file "
+                            f"(cleared_archive={removed}); continuing ladder{label}"
+                        )
+                        return False
                     if extract_audio or not retry_video_id:
                         print(f"Single video download completed successfully{label}")
                         return finish_success()
                     media = find_downloaded_video(output_dir, retry_video_id)
                     probed = probe_height(media) if media else None
                     last_probed_height = probed
+                    if media is None:
+                        print(
+                            f"[QualityRetry] Exit 0 but no playable file for "
+                            f"{retry_video_id}; not treating as success{label}"
+                        )
+                        return False
+                    if use_bounded:
+                        action = fresh_chase_action(probed, job_target_height)
+                        if action != "accept":
+                            if action == "park_fail":
+                                parked = park_below_target_file(media)
+                                print(
+                                    f"[QualityRetry] below_target parked {parked.name} "
+                                    f"height={probed} target={job_target_height} "
+                                    "archive=not_written"
+                                )
+                            else:
+                                print(
+                                    f"[QualityRetry] Exit 0 but height {probed} is not "
+                                    f"acceptable for {retry_video_id}{label}"
+                                )
+                            return False
                     if should_keep_trying_for_target_height(
                         probed, job_target_height, attempts_remaining
                     ):
@@ -539,15 +647,14 @@ class PlaylistDownloadWorker(JobWorker):
                             f"{success_target}p ({attempts_remaining} attempts left); "
                             f"parking and retrying{label}"
                         )
-                        if media:
-                            parked = park_below_target_file(media)
-                            print(f"[QualityRetry] Parked below-target file: {parked.name}")
+                        parked = park_below_target_file(media)
+                        print(f"[QualityRetry] Parked below-target file: {parked.name}")
                         return False
                     print(f"Single video download completed successfully{label}")
                     return finish_success()
 
                 def try_height_locked_formats(reason: str) -> bool:
-                    if extract_audio:
+                    if use_bounded or extract_audio:
                         return False
                     success_target = effective_success_target_height(job_target_height)
                     if not success_target or success_target < 1080:
@@ -558,7 +665,9 @@ class PlaylistDownloadWorker(JobWorker):
                         print(f"[QualityRetry] {reason} fallback #{idx}: -f {fb_selector}")
                         fb_result = run_ytdlp(fb_selector, extra_flags=chunk_flags)
                         if fb_result.returncode == 0:
-                            if accept_or_continue_after_success(f" (via {reason} {fb_selector})"):
+                            if accept_or_continue_after_success(
+                                f" (via {reason} {fb_selector})", fb_result
+                            ):
                                 return True
                     return False
 
@@ -577,8 +686,10 @@ class PlaylistDownloadWorker(JobWorker):
                 result = run_ytdlp(format_selector)
 
                 if result.returncode == 0:
-                    if accept_or_continue_after_success(""):
+                    if accept_or_continue_after_success("", result):
                         return True
+                    if use_bounded:
+                        break
                     if try_height_locked_formats("short-download"):
                         return True
                     delay_ms = random.randint(backoff_min_ms, backoff_max_ms)
@@ -598,10 +709,16 @@ class PlaylistDownloadWorker(JobWorker):
 
                 # 403 and --check-formats "not available" both need 1080 itags
                 # before progressive 22/720 fallbacks.
+                if use_bounded and (forbidden_403 or sabr_marker or format_unavailable):
+                    break
+
                 if (not extract_audio) and (forbidden_403 or sabr_marker or format_unavailable):
                     reason = "403" if (forbidden_403 or sabr_marker) else "format-unavailable"
                     if try_height_locked_formats(reason):
                         return True
+
+                if use_bounded:
+                    break
 
                 if (not extract_audio) and format_unavailable and not forbidden_403:
                     fallback_selectors = format_unavailable_fallback_selectors(
@@ -611,7 +728,9 @@ class PlaylistDownloadWorker(JobWorker):
                         print(f"[FormatFallback] Trying fallback #{idx}: -f {fb_selector}")
                         fb_result = run_ytdlp(fb_selector)
                         if fb_result.returncode == 0:
-                            if accept_or_continue_after_success(" (via format fallback)"):
+                            if accept_or_continue_after_success(
+                                " (via format fallback)", fb_result
+                            ):
                                 return True
                             continue
                         result = fb_result
@@ -622,26 +741,16 @@ class PlaylistDownloadWorker(JobWorker):
                                 return True
                             break
 
-                # Decide if we should retry based on stderr markers
-                sabr_marker = 'sabr' in stderr_lower or 'missing a url' in stderr_lower
-                forbidden_403 = 'http error 403' in stderr_lower or 'forbidden' in stderr_lower
-                reload_marker = 'page needs to be reloaded' in stderr_lower or 'needs to be reloaded' in stderr_lower
-                images_only_marker = 'only images are available' in stderr_lower
-                retryable_marker = (
-                    sabr_marker
-                    or forbidden_403
-                    or reload_marker
-                    or images_only_marker
-                    or format_unavailable
-                    or output_has_format_gate(result.stdout, result.stderr)
-                )
-                permanent_markers = ['this video is private', 'video unavailable', 'copyright']
-                is_permanent = any(m in stderr_lower for m in permanent_markers)
-                if sabr_marker or forbidden_403:
+                # Decide if we should retry based on stdout/stderr markers
+                retryable_marker = is_retryable_download_error(result.stdout, result.stderr)
+                is_permanent = is_permanent_download_error(result.stdout, result.stderr)
+                if output_has_403(result.stdout, result.stderr) or 'sabr' in stderr_lower:
                     seen_sabr_or_403 = True
 
                 if is_permanent or attempt_index >= max_attempts:
-                    if cookies_for_attempt:
+                    if cookies_for_attempt and failure_class_from_output(result.stdout, result.stderr) == "po_token_failed":
+                        print("[QualityRetry] po_token_failed; cookie health unchanged")
+                    elif cookies_for_attempt:
                         try:
                             record_cookie_outcome(cookies_for_attempt, success=False)
                         except Exception:
@@ -657,7 +766,9 @@ class PlaylistDownloadWorker(JobWorker):
 
                 # Retry on transient YouTube client/cookie issues (incl. stale cookies).
                 if retryable_marker:
-                    if cookies_for_attempt:
+                    if cookies_for_attempt and failure_class_from_output(result.stdout, result.stderr) == "po_token_failed":
+                        print("[QualityRetry] po_token_failed; cookie health unchanged")
+                    elif cookies_for_attempt:
                         try:
                             record_cookie_outcome(cookies_for_attempt, success=False)
                         except Exception:
@@ -667,13 +778,20 @@ class PlaylistDownloadWorker(JobWorker):
                     time.sleep(delay_ms / 1000.0)
                     continue
                 else:
-                    if cookies_for_attempt:
+                    if cookies_for_attempt and failure_class_from_output(result.stdout, result.stderr) == "po_token_failed":
+                        print("[QualityRetry] po_token_failed; cookie health unchanged")
+                    elif cookies_for_attempt:
                         try:
                             record_cookie_outcome(cookies_for_attempt, success=False)
                         except Exception:
                             pass
                     # Unknown error kind; do not spin endlessly
                     break
+
+            if use_bounded:
+                print("Single video download failed after the bounded attempt")
+                emit_quality_summary("failed")
+                return False
 
             restored = unpark_best_below_target(output_dir, retry_video_id) if retry_video_id else None
             if restored:
@@ -682,18 +800,7 @@ class PlaylistDownloadWorker(JobWorker):
                     f"[QualityRetry] 1080p not reached; installing last parked file "
                     f"{restored.name} as last resort"
                 )
-                emit_quality_summary("last_resort", last_probed_height)
-                if cookies_for_attempt:
-                    try:
-                        record_cookie_outcome(cookies_for_attempt, success=True)
-                    except Exception:
-                        pass
-                if safe_quality_upgrade:
-                    return self._finalize_safe_quality_upgrade(
-                        config, playlists_dir, output_dir, job_data
-                    )
-                self._finalize_single_video_download(config, output_dir, job_data)
-                return True
+                return finish_success("last_resort")
 
             # If reached here, not successful
             print("Single video download failed after attempts")
@@ -921,19 +1028,12 @@ class PlaylistDownloadWorker(JobWorker):
                 print('[PostProcess] ROOT_DIR not resolved, skipping optimized update')
                 return
 
-            # Find newly downloaded playable file matching the video_id
-            import re
-            pattern = re.compile(rf"\[(?:{re.escape(video_id)})\]\.[^.]+$")
-            allowed_exts = {'.mp4', '.mkv', '.webm', '.mov', '.m4a', '.mp3', '.opus', '.flac'}
-            candidates = [
-                f for f in output_dir.glob('*')
-                if f.is_file() and pattern.search(f.name) and f.suffix.lower() in allowed_exts
-            ]
-            if not candidates:
+            from utils.ytdlp_format_retry import find_keepable_or_parked_video
+
+            target_file = find_keepable_or_parked_video(output_dir, video_id)
+            if not target_file:
                 print(f"[PostProcess] No file found for video {video_id} in {output_dir}")
                 return
-            # Pick latest by mtime
-            target_file = max(candidates, key=lambda p: p.stat().st_mtime)
 
             # Compute relpath and update if changed (also update filetype)
             relpath = str(target_file.resolve().relative_to(root_dir)).replace('\\', '/')

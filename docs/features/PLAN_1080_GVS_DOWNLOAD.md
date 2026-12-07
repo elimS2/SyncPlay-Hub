@@ -3,7 +3,7 @@
 Status: `REVIEWED / READY FOR LOCAL WORK`  
 Owner: Job Queue / `playlist_download_worker`  
 Repo scope: `Youtube` (this working tree, `C:\Users\eL\Dropbox\Programming\CursorProjects\Youtube`)  
-Last updated: 2026-12-07T17:26:09Z  
+Last updated: 2026-12-07T17:44:58Z  
 Prompt: library card **#6 Create Plan**, id 6, revision 4, content hash `e827431e9d77ba44364e435e53a1e4852e06a3060bc34ec3c50efb7da8008c62`  
 Active skin: **Skin A — Prove one provider, then bind it** (default)
 
@@ -383,7 +383,18 @@ Human gate: tests passed, worker file diff reviewed, Flask not yet required to p
 
 Rollback: set `YTDLP_DOWNLOAD_POLICY=legacy_ladder` and restart Flask from the header button. A–C helpers stay. Do not delete parked files as part of rollback.
 
-Kind: code. Commit only if the operator asks. Deploy = Flask Restart, and that restart belongs at the start of Phase 3, not in the middle of editing.
+Kind: code. Deploy = Flask Restart, and that restart belongs at the start of Phase 3, not in the middle of editing.
+
+Phase 2 result, 2026-12-07T17:44:58Z.
+
+- `utils/ytdlp_download_policy.py` is the one-process route. Default `YTDLP_DOWNLOAD_POLICY` is `gvs_bounded`. `legacy_ladder` still returns the six client steps. `YTDLP_RETRY_LADDER` does not reopen the itag loop on `gvs_bounded`.
+- The pre-gate sentence "fail with zero yt-dlp calls when bgutil is down" is superseded. The winning command did not mint a PO token. A closed port 4416 still builds the one command. `blocks_when_po_provider_down()` returns false on purpose.
+- For ordinary video downloads the worker now runs that one command: no forced client, no `--cookies`, no `--user-agent`, no `--plugin-dirs`, no per-itag loop. A probed height under 1080 is parked and the job fails. It does not call `finish_success` and it does not unpark at the end. `archive_skip` unpark stays on the legacy path only, because the bounded path returns before that tail.
+- `extract_audio` and `safe_quality_upgrade` still use the previous ladder.
+- `po_token_failed` is read from stdout and stderr together and does not mark the cookie unhealthy.
+- Checks run and passed: `scripts/check_ytdlp_download_policy.py`, `scripts/check_ytdlp_format_retry.py`, `scripts/check_ytdlp_wpc_headless.py`.
+- The bgutil terminal started for the gate was stopped at the operator's request. Port 4416 was closed afterward.
+- Flask has not been restarted. The running server still has the old worker until the header Restart button. Phase 3 has not started.
 
 ### Phase 3 — One live video through the worker
 
@@ -507,6 +518,7 @@ Deferred, not open:
 - 2026-12-07T17:07:16Z — Phase 0 done. Job already COMPLETED at 16:13:05Z as 360p last resort and archived. Library file kept. No commit.
 - 2026-12-07T17:14:34Z — Phase 1 candidate 1 (bgutil + mweb) failed: storyboards only, n-challenge error. No winner. No yt-dlp upgrade. No commit.
 - 2026-12-07T17:26:09Z — Phase 1 gate passed after installing yt-dlp 2026.12.6. Temp file and library file both probe at 1080. Commit `e6efea9` is on `origin/main`. Phase 2 still needs an explicit yes.
+- 2026-12-07T17:44:58Z — Phase 2 code is in the worker. `gvs_bounded` is one process, no mweb force, no cookie, no user-agent. A short file is parked and not accepted. bgutil is not required. The process on port 4416 was stopped. Flask was not restarted. Phase 3 waits for an explicit yes.
 
 ## Review history
 
