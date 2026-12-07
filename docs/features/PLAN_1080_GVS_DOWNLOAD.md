@@ -3,7 +3,7 @@
 Status: `IMPLEMENTED`  
 Owner: Job Queue / `playlist_download_worker`  
 Repo scope: `Youtube` (this working tree, `C:\Users\eL\Dropbox\Programming\CursorProjects\Youtube`)  
-Last updated: 2026-12-07T19:23:44Z  
+Last updated: 2026-12-07T19:37:29Z  
 Prompt: library card **#6 Create Plan**, id 6, revision 4, content hash `e827431e9d77ba44364e435e53a1e4852e06a3060bc34ec3c50efb7da8008c62`  
 Active skin: **Skin A — Prove one provider, then bind it** (default)
 
@@ -13,7 +13,7 @@ Prompt **#5 Review plan** finished at 2026-12-07T16:42:58Z with `APPROVE WITH DE
 
 ## Current route
 
-This section is the rule as of 2026-12-07T19:23:44Z. Sentences in sections 5, 6, 8, and 9 that still describe one process, no cookies, a `legacy_ladder` rollback, a fast fail when bgutil is down, or `safe_quality_upgrade` left on the six-client ladder are history. Do not put those behaviors back.
+This section is the rule as of 2026-12-07T19:37:29Z. Sentences in sections 5, 6, 7, 8, and 9 that still describe one process, no cookies, a `legacy_ladder` rollback, a fast fail when bgutil is down, or `safe_quality_upgrade` left on the six-client ladder are history. Do not put those behaviors back. Setting `YTDLP_DOWNLOAD_POLICY=legacy_ladder` does nothing.
 
 - `download_policy_name` always returns `gvs_bounded`. A config value `legacy_ladder` is ignored. There is no rollback switch.
 - One video runs at most three yt-dlp processes, in order, and stops at the first file whose probed height is at least 1080: `plain` (no cookie, no plugin dir), `cookie` (one healthy cookie), `hardened` (that cookie plus the local plugin dir).
@@ -440,7 +440,7 @@ Negative: if the provider is stopped on purpose before enqueue, the job fails in
 
 Human gate: operator watches the file and the playlist page.
 
-Rollback: `legacy_ladder` plus Restart. If a bad 1080 file was archived, remove that one archive line and move the bad file aside. Do not mass-edit `archive.txt`.
+Rollback: superseded 2026-12-07T19:37:29Z by **Current route**. `legacy_ladder` plus Restart is not a rollback. `download_policy_name` ignores that name. If a bad 1080 file was archived, remove that one archive line and move the bad file aside. Do not mass-edit `archive.txt`.
 
 Kind: production-like local run. No schema change.
 
@@ -539,6 +539,7 @@ Deferred, not open:
 - 2026-12-07T18:41:59Z — **Phase 4, 5, and the temp file.** No filenames under Playlists contained the nine August ids, while each `archive.txt` still listed them. Queued `#69166`–`#69174` on the running server (already on the three-step path). Deleted the temp proof `D:\music\Youtube\Playlists\_gate_1080\S9NX1iS0Bm0\...[S9NX1iS0Bm0].mp4` (183,355,177 bytes). `legacy_ladder` is no longer a runtime choice: `download_policy_name` ignores it and `_download_single_video` no longer calls `default_403_attempt_plan`. The running process does not have that deletion until the operator restarts it. No terminal commands.
 - 2026-12-07T19:07:04Z — **Review-implementation fixes.** Status is `IMPLEMENTED`. Gate evidence names the 17:26:09Z pass and live job `#69165`. The unreachable six-client body is deleted from `_download_single_video`. `default_403_attempt_plan` stays for its unit check. Cookie and plugin steps stay unobserved on a live refusal. Restart was not run from here.
 - 2026-12-07T19:23:44Z — **Current route.** Sections 5, 6, 8, and 9 no longer instruct a reader to restore one process, a cookie ban, `legacy_ladder`, a fast fail when bgutil is down, or the six-client path for `safe_quality_upgrade`. Phase 4 is done: `#69166`–`#69174` each logged `final_height=1080 outcome=accept`.
+- 2026-12-07T19:37:29Z — Phase 3 rollback line marked as history. `legacy_ladder` plus Restart is not a rollback. **Current route** now covers section 7 as well.
 
 ## Review history
 
