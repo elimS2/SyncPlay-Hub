@@ -6,7 +6,7 @@ Predecessor: [`DOWNLOAD_LADDER_INTEGRITY_PLAN.md`](DOWNLOAD_LADDER_INTEGRITY_PLA
 
 Status: `IMPLEMENTED`  
 Active skin: Skin A — Prove one provider, then bind it  
-Last updated: 2026-12-07T19:37:29Z  
+Last updated: 2026-12-07T20:40:37Z  
 Implementation: phases 0–5 are closed for this plan. The nine August jobs `#69166`–`#69174` each logged `final_height=1080 outcome=accept`. The temp 1080 proof file is deleted. `legacy_ladder` is ignored. The unreachable six-client body is deleted from `_download_single_video`. The process that is already running keeps the code it loaded at its last Restart.
 
 This repo has no Jira project and no tenant KB database. Do not expect a ticket key or a `kb_repo_memory_catalog` row. Keep this file, the plan, and the canvas in sync. Append to the log. Do not rewrite old lines.
@@ -50,3 +50,4 @@ Observed while writing the plan, before that gate:
 - 2026-12-07T19:07:04Z — Prompt #18 findings. Status set to `IMPLEMENTED`. Gate evidence now records the 17:26:09Z pass. Deleted the unreachable six-client loop, `build_cmd`, and the fresh-chase last-resort unpark. `default_403_attempt_plan` remains for the format-retry check. Cookie and plugin steps are still unobserved on a live YouTube refusal. No server restart.
 - 2026-12-07T19:23:44Z — Phase 4 row set from the job logs. `#69166` PaWnhOl4Uag, `#69167` p2J13lyaPbc, `#69168` iHt8pZTR6_c, `#69169` pV2NoUXurcc, `#69170` rdt8L-cddfo, `#69171` lnt-tEzAbrU, `#69172` hgqeEP_STOY, `#69173` efYNcg-j5w4, `#69174` U9IpV447q9U. Each stdout summary is `final_height=1080 outcome=accept`. Plan sections 5, 6, 8, and 9 point at Current route instead of the retired ladder, cookie ban, and provider-down fail-fast.
 - 2026-12-07T19:37:29Z — Phase 3 rollback no longer says to set `legacy_ladder`. That name stays ignored. Current route covers section 7.
+- 2026-12-07T20:40:37Z — Sections 3.3 and 4 of the plan marked as the pre-change snapshot. The six-client ladder and `build_cmd` are not described as the live worker.

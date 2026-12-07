@@ -3,7 +3,7 @@
 Status: `IMPLEMENTED`  
 Owner: Job Queue / `playlist_download_worker`  
 Repo scope: `Youtube` (this working tree, `C:\Users\eL\Dropbox\Programming\CursorProjects\Youtube`)  
-Last updated: 2026-12-07T19:37:29Z  
+Last updated: 2026-12-07T20:40:37Z  
 Prompt: library card **#6 Create Plan**, id 6, revision 4, content hash `e827431e9d77ba44364e435e53a1e4852e06a3060bc34ec3c50efb7da8008c62`  
 Active skin: **Skin A — Prove one provider, then bind it** (default)
 
@@ -149,25 +149,27 @@ Self-check:
 - [x] drill-down of the six code files in section 3.1 and section 4
 - [x] jira and dialogs searched, and recorded as non-authoritative
 
-### 3.3 Drill-down (disk, 2026-12-07)
+### 3.3 Drill-down (pre-change snapshot, 2026-12-07T16:02:48Z)
 
-Read whole or the owning functions, not just names:
+This list is what the disk looked like before Phase 2. It is not the live worker. `build_cmd`, the six-client loop, and the fresh-chase last-resort unpark are gone. The live rule is **Current route**.
 
 - `default_403_attempt_plan` in `utils/ytdlp_format_retry.py` still returns six steps: `web-default`, `android-no-cookie`, `ios-no-cookie`, `mweb`, `web-rotated`, `android-vr-no-cookie`.
-- `height_locked_format_selectors` returns 1080 itags. The worker calls `[:3]`, so each 403 spawns `137+140`, `137+251`, `299+140` as separate processes. `format_unavailable_fallback_selectors` can then add `22/best[ext=mp4]`, which is how format 18 gets downloaded and parked.
-- `should_keep_trying_for_target_height` returns true when probed height is under 1080 and attempts remain. That is why 360p is parked instead of accepted. At the end of the loop, `unpark_best_below_target` plus `finish_success("last_resort")` still accepts that 360p and the archive write in `finish_success` would lock the id. Job `#69117` had not reached that line yet on the second run.
-- `build_cmd` always appends Chrome/121 `--user-agent` unless `YTDLP_ALIGN_UA_WITH_CLIENT` is true (default false). It appends `po_token=` when `YOUTUBE_PO_TOKEN` is set. It omits `--download-archive` during the chase. That omission is correct. Keep it.
+- `height_locked_format_selectors` returns 1080 itags. At this snapshot the worker called `[:3]`, so each 403 spawned `137+140`, `137+251`, `299+140` as separate processes. `format_unavailable_fallback_selectors` could then add `22/best[ext=mp4]`, which is how format 18 was downloaded and parked. The worker no longer calls those loops.
+- `should_keep_trying_for_target_height` returns true when probed height is under 1080 and attempts remain. That is why 360p was parked instead of accepted. At this snapshot the end of the loop called `unpark_best_below_target` plus `finish_success("last_resort")` and would archive that 360p. Job `#69117` had not reached that line yet on the second run. The fresh-chase unpark is gone. `archive_skip` may still unpark.
+- `build_cmd`, later deleted, appended Chrome/121 `--user-agent` unless `YTDLP_ALIGN_UA_WITH_CLIENT` was true (default false). It appended `po_token=` when `YOUTUBE_PO_TOKEN` was set. It omitted `--download-archive` during the chase. That omission stayed. `assemble_bounded_argv` still does not pass `--download-archive`.
 - `ytdlp_cli_js_prefix` always injects the local plugin dir and `youtubepot-wpc:browser_path=__disabled_use_wpc_headless__`. That disables the **stock** visible plugin. It does **not** disable `wpc-headless`. `wpc_headless_preference` returns 200, which the plugin comment says beats bgutil HTTP (130). A broken wpc provider therefore runs first on every client, including ones that do not need it, and each miss costs about 10 seconds.
 - `get_webpo_client_path` looks up `window.top['havuokmhhs-0']?.bevasrs?.wpc` (copied from yt-dlp-getpot-wpc 1.1.2, comment in the file). On this machine that lookup hits the 10-second timeout. `is_available()` only checks that a Chrome path exists, so the provider still "is available" while every mint fails.
-- August 2026 integrity plan Slice G: bgutil HTTP 1.3.1 could mint a token, but `mweb --list-formats` for `PaWnhOl4Uag` still returned `LOGIN_REQUIRED` / bot-check, and yt-dlp did not call `/get_pot` on those player requests. That FAIL is why H–J never replaced the ladder. The live code is still the ladder, plus wpc-headless added later. Port 4416 is not listening now, so the August provider is also simply stopped.
+- August 2026 integrity plan Slice G: bgutil HTTP 1.3.1 could mint a token, but `mweb --list-formats` for `PaWnhOl4Uag` still returned `LOGIN_REQUIRED` / bot-check, and yt-dlp did not call `/get_pot` on those player requests. That FAIL is why H–J never replaced the ladder. At this snapshot the worker was still that ladder, plus wpc-headless. Port 4416 was not listening then. The ladder is no longer the worker.
 - `scripts/check_ytdlp_wpc_headless.py` asserts preference 200, `headless=False`, and the disable flag. A future change to preference or to the CLI prefix must update this smoke test in the same phase. The test must stay a unit test. It must not launch Chrome.
 
-## 4. Current system reality (invariants)
+## 4. Invariants
+
+Marked 2026-12-07T20:40:37Z. This is not a second description of the six-client ladder. Item 4 is the `#69117` behavior before the worker change. The live cookie rule is **Current route**: plain first, then one cookie only if that step is blocked or the file is under 1080. Items 1–3, 6, and 10–12 still hold.
 
 1. One playable library file is the success object. yt-dlp exit code 0 is not success. This was Bug 2 in the integrity plan and the code now has `accept_or_continue_after_success`, `resolve_archive_skip_action`, and `delete_parked_if_keepable_exists`. Do not regress them.
 2. During the height chase, `--download-archive` stays omitted. `record_id_in_archive` runs only from the accept path.
 3. `find_downloaded_video` hides `.below_target` so the next yt-dlp can write `[id].mp4`. Finalize must still be able to see parked files. Do not unlink parked files when the keepable file is missing.
-4. Public News videos are still getting an account cookie (`cookies15.txt`, then `cookies3.txt` on `#69117`) because `get_cookie_file(prefer_healthy=True)` runs for every non-android client. The integrity plan already said public News should not use an account cookie. This plan keeps that rule for the new primary route.
+4. Pre-change only. On `#69117`, public News downloads received an account cookie (`cookies15.txt`, then `cookies3.txt`) because `get_cookie_file(prefer_healthy=True)` ran for every non-android client. That is not the live route. See **Current route**.
 5. Cookie health must not move to FAILING because of PO timeouts or media 403. `#69117` calls `record_cookie_outcome(..., success=False)` on retryable errors. Phase 2 stops that for PO / 403 / missing-provider outcomes.
 6. `safe_quality_upgrade` writes to `QualityUpgradeStaging/<video_id>` and must not append the library `archive.txt`.
 7. Job timeout stays 3600s (`Job.effective_timeout_seconds`). The fix is fewer processes and a provider that returns or fails in seconds, not a longer timeout.
@@ -540,6 +542,7 @@ Deferred, not open:
 - 2026-12-07T19:07:04Z — **Review-implementation fixes.** Status is `IMPLEMENTED`. Gate evidence names the 17:26:09Z pass and live job `#69165`. The unreachable six-client body is deleted from `_download_single_video`. `default_403_attempt_plan` stays for its unit check. Cookie and plugin steps stay unobserved on a live refusal. Restart was not run from here.
 - 2026-12-07T19:23:44Z — **Current route.** Sections 5, 6, 8, and 9 no longer instruct a reader to restore one process, a cookie ban, `legacy_ladder`, a fast fail when bgutil is down, or the six-client path for `safe_quality_upgrade`. Phase 4 is done: `#69166`–`#69174` each logged `final_height=1080 outcome=accept`.
 - 2026-12-07T19:37:29Z — Phase 3 rollback line marked as history. `legacy_ladder` plus Restart is not a rollback. **Current route** now covers section 7 as well.
+- 2026-12-07T20:40:37Z — Sections 3.3 and 4 are the pre-change snapshot. They no longer say the six-client ladder or `build_cmd` is the live worker. Item 4 of section 4 is the old `#69117` cookie behavior. **Current route** remains the rule.
 
 ## Review history
 
@@ -558,7 +561,7 @@ Deferred, not open:
 
 ## 12. Handoff notes for a new Cursor dialog
 
-Status is `IMPLEMENTED` as of 2026-12-07T19:23:44Z. Read **Current route** first. Phases 0–5 are closed. Do not start Phase 0 again. Do not put the six-client ladder, the cookie ban, or the bgutil fail-fast back.
+Status is `IMPLEMENTED` as of 2026-12-07T20:40:37Z. Read **Current route** first. Sections 3.3 and 4 are the pre-change snapshot, not the live worker. Phases 0–5 are closed. Do not start Phase 0 again. Do not put the six-client ladder, the cookie ban, or the bgutil fail-fast back.
 
 Active skin: **Skin A**. The worker route is plain, then cookie, then the PO plugin, at most three processes. A fresh file under 1080 is parked and is not archived.
 
